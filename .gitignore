@@ -1,0 +1,11 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Credenciales locales del firmware. Nunca versionar estos archivos.
+firmware/include/secrets.h
+
+# Firebase CLI local
+.firebase/
+firebase-debug.log
