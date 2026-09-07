@@ -2,6 +2,31 @@
 
 Este repositorio todavía no contiene el sketch principal completo (`.ino`, `.cpp` o PlatformIO) que maneja WiFi, Firebase, relés, modos y sensores. Por eso se agregó un bloque de integración seguro y aislado en `co2_recovery_esp32.ino`, pensado para copiarse o incluirse en el firmware real sin cambiar constantes críticas existentes.
 
+## Wi-Fi seguro y con failover
+
+`include/wifi_failover.h` incorpora un gestor no bloqueante que intenta las redes
+en orden, pasa a la siguiente después de un tiempo acotado y vuelve a iniciar por
+la red prioritaria cuando se pierde la conexión. De esta manera, la llamada
+periódica no bloquea el lazo de automatización local.
+
+1. Copiar `include/secrets.example.h` como `include/secrets.h`.
+2. Completar allí la red prioritaria y, a continuación, las redes que ya utiliza
+   el módulo. El archivo real está excluido mediante `.gitignore`.
+3. En el firmware principal, después de incluir `wifi_failover.h` y `secrets.h`,
+   crear el gestor:
+
+   ```cpp
+   WifiFailover wifiFailover(WIFI_NETWORKS, WIFI_NETWORK_COUNT);
+   ```
+
+4. Ejecutar `wifiFailover.begin()` una vez en `setup()` y
+   `wifiFailover.tick()` en cada pasada de `loop()`. Las tareas locales de
+   sensores y actuadores no deben condicionarse a `wifiFailover.connected()`;
+   únicamente los intercambios de red deben omitirse mientras no haya conexión.
+
+El gestor registra el SSID y la IP para diagnóstico, pero enmascara siempre la
+contraseña.
+
 ## Qué agrega el bloque
 
 - Lee `devices/biosinergia_001/commands/co2ResetRequest` desde Firebase REST.
