@@ -8,7 +8,7 @@ const DEVICE_ID = "biosinergia_001";
 // Si usas token, agrégalo aquí. Para pruebas abiertas puede quedar vacío.
 const FIREBASE_AUTH = "";
 
-const WEB_VERSION = "BioSinergia Web v1.7.0";
+const WEB_VERSION = "BioSinergia Web v1.7.2";
 
 const PAGE = document.body?.dataset?.page || "home";
 const noop = () => {};
@@ -225,6 +225,7 @@ const els = {
   ventilationChart: $("ventilationChart"),
   timerConfigSection: $("timerConfigSection"),
   timerStatus: $("timerStatus"),
+  timerRuntimeStatus: $("timerRuntimeStatus"),
   timerEnabled: $("timerEnabled"),
   timerMode: $("timerMode"),
   timerTimezone: $("timerTimezone"),
@@ -916,6 +917,57 @@ function renderData(data) {
   updateDataQualityView();
   renderAutomaticDecision();
   renderHomeOverview();
+  renderTimerRuntimeStatus(data);
+}
+
+function renderTimerRuntimeStatus(latest = {}) {
+  if (!hasElement("timerRuntimeStatus")) return;
+
+  const mode = getTimerMode(latest.mode);
+  if (mode !== "timer") {
+    els.timerRuntimeStatus.textContent = `El ESP32 reporta modo ${modeLabel(mode)}. Activá Timer para iniciar los ciclos.`;
+    return;
+  }
+
+  if (latest.timerConfigLoaded !== true) {
+    els.timerRuntimeStatus.textContent = "El ESP32 está en modo Timer, pero todavía no confirmó la carga de /config/timer.";
+    return;
+  }
+
+  if (latest.timerEnabled !== true) {
+    els.timerRuntimeStatus.textContent = "El ESP32 cargó la configuración, pero el timer está desactivado.";
+    return;
+  }
+
+  const statusLabels = {
+    ready: "Timer listo",
+    waiting_next_cycle: "Esperando el próximo ciclo",
+    humidifier_started: "Humidificador iniciado",
+    humidifier_active: "Humidificador encendido",
+    humidifier_cycle_finished: "Ciclo del humidificador finalizado",
+    ventilation_started: "Ventilación iniciada",
+    ventilation_active: "Ventilación encendida",
+    ventilation_priority: "Ventilación encendida por prioridad",
+    ventilation_cycle_finished: "Ciclo de ventilación finalizado",
+    waiting_safety_pause: "Esperando la pausa de seguridad",
+    config_not_loaded: "Configuración no cargada",
+    disabled: "Timer desactivado",
+    unsupported_mode: "Tipo de timer no compatible",
+    inactive: "Timer inactivo"
+  };
+
+  const status = String(latest.timerStatus || "ready");
+  const details = [];
+  if (latest.timerHumidifierActive === true) details.push(`humidificador: ${formatValue(latest.timerHumidifierOnRemainingSec)} s restantes`);
+  else if (latest.timerHumidifierPending === true) details.push("humidificador pendiente");
+  else if (latest.timerHumidifierNextStartInSec !== null && latest.timerHumidifierNextStartInSec !== undefined) details.push(`próximo humidificador: ${formatValue(latest.timerHumidifierNextStartInSec)} s`);
+
+  if (latest.timerVentilationActive === true) details.push(`ventilación: ${formatValue(latest.timerVentilationOnRemainingSec)} s restantes`);
+  else if (latest.timerVentilationPending === true) details.push("ventilación pendiente");
+  else if (latest.timerVentilationNextStartInSec !== null && latest.timerVentilationNextStartInSec !== undefined) details.push(`próxima ventilación: ${formatValue(latest.timerVentilationNextStartInSec)} s`);
+
+  const firmware = latest.firmware ? `Firmware ${latest.firmware}` : "Firmware sin identificar";
+  els.timerRuntimeStatus.textContent = `${firmware} · ${statusLabels[status] || status}${details.length ? ` · ${details.join(" · ")}` : ""}`;
 }
 
 function updateCompactStatusView() {
@@ -1893,9 +1945,9 @@ function hydrateTimerForm(timer = {}) {
   const delayMinutes = toNumberOrNull(merged.delayBetweenActuatorsMinUi) ?? secondsToMinutes(merged.delayBetweenActuatorsSec) ?? secondsToMinutes(timerDefaults.delayBetweenActuatorsSec);
 
   setSelectBoolean(els.timerEnabled, merged.enabled);
-  setInputValue(els.timerMode, merged.mode === "schedule" ? "schedule" : "cycle");
+  setInputValue(els.timerMode, "cycle");
   setInputValue(els.timerTimezone, merged.timezone || timerDefaults.timezone);
-  setSelectBoolean(els.timerMutualExclusion, merged.mutualExclusion);
+  setSelectBoolean(els.timerMutualExclusion, true);
   setInputValue(els.timerDelayBetweenActuatorsSec, formatMinutesValue(delayMinutes));
   setSelectBoolean(els.timerHumidifierEnabled, merged.humidifier.enabled);
   setInputValue(els.timerHumidifierDefaultOnSec, formatMinutesValue(humidifierDefault.onMin));
@@ -1985,9 +2037,9 @@ function buildTimerPayload() {
   const ventilationDayEnd = readTimerTime("timerVentilationDayEnd", "Franja día/calor fin ventilación");
   return {
     enabled: readSelectBoolean(els.timerEnabled),
-    mode: els.timerMode?.value === "schedule" ? "schedule" : "cycle",
+    mode: "cycle",
     timezone: (els.timerTimezone?.value || timerDefaults.timezone).trim() || timerDefaults.timezone,
-    mutualExclusion: readSelectBoolean(els.timerMutualExclusion),
+    mutualExclusion: true,
     delayBetweenActuatorsSec: minutesToSeconds(delayBetweenActuatorsMin),
     delayBetweenActuatorsMinUi: delayBetweenActuatorsMin,
     fallbackIfSensorsInvalid: true,

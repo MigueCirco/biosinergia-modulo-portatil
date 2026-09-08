@@ -86,6 +86,11 @@
         <p id="timerStatus" class="muted">Configuración timer lista para editar.</p>
 
         <div class="timer-simple-summary" aria-live="polite">
+          <h4>Estado en el ESP32</h4>
+          <p id="timerRuntimeStatus" class="muted">Esperando confirmación del firmware...</p>
+        </div>
+
+        <div class="timer-simple-summary" aria-live="polite">
           <h4>Timer</h4>
           <div id="timerCompactSummary" class="timer-summary-list">
             <p>Humidificador: --</p>
@@ -100,13 +105,13 @@
             <select id="timerEnabled"><option value="true">Sí</option><option value="false">No</option></select>
           </label>
           <label>Tipo de timer
-            <select id="timerMode"><option value="cycle" selected>Ciclos simples</option><option value="schedule">Franjas horarias</option></select>
+            <select id="timerMode" disabled><option value="cycle" selected>Ciclos simples</option></select>
           </label>
           <label>Zona horaria
             <input id="timerTimezone" type="text" value="America/Argentina/Tucuman" />
           </label>
           <label>Exclusión mutua
-            <select id="timerMutualExclusion"><option value="true">Activada</option><option value="false">Desactivada</option></select>
+            <select id="timerMutualExclusion" disabled><option value="true" selected>Activada (seguridad)</option></select>
           </label>
           <label>Pausa entre equipos (minutos)
             <input id="timerDelayBetweenActuatorsSec" type="text" inputmode="decimal" min="0" max="10" step="0.1" value="0,5" />
@@ -156,7 +161,7 @@
           <button id="saveTimerConfig" class="btn btn-on">Guardar configuración timer</button>
         </div>
 
-        <details class="timer-advanced-block">
+        <details class="timer-advanced-block" hidden>
           <summary>Configuración avanzada por horarios</summary>
           <p class="muted">Opcional. Esta sección conserva las franjas horarias existentes para compatibilidad.</p>
           <div class="timer-cards-grid">
