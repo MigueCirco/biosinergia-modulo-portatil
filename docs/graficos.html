@@ -44,7 +44,11 @@
       </section>
 
       <section class="card section-block analysis-controls" aria-labelledby="analysisControlsTitle">
-        <h3 id="analysisControlsTitle" class="section-title">Controles de análisis</h3>
+        <button id="analysisFiltersToggle" class="analysis-filters-toggle" type="button" aria-expanded="false" aria-controls="analysisFiltersBody">
+          <span><strong id="analysisControlsTitle">Filtros del análisis</strong><small id="analysisFiltersSummary">Últimas 6 horas · datos crudos</small></span>
+          <span class="analysis-filters-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <div id="analysisFiltersBody" class="analysis-filters-body" hidden>
         <div class="charts-toolbar">
           <label>Rango analizado
             <select id="chartRangeSelect">
@@ -89,8 +93,10 @@
             Mostrar datos crudos
           </label>
           <button id="refreshCharts" class="btn btn-secondary">Actualizar análisis</button>
+          <button id="hideAnalysisFilters" class="btn btn-quiet" type="button">Ocultar filtros</button>
         </div>
         <p class="muted">Los filtros solo afectan la visualización: no modifican Firebase ni las descargas CSV/JSON.</p>
+        </div>
       </section>
 
       <section class="card section-block" aria-labelledby="rangeSummaryTitle">
@@ -131,8 +137,9 @@
             </article>
             <article class="card-lite chart-card chart-container timeline aligned-chart">
               <h4>Humidificador</h4>
-              <p class="muted">Estado operativo: OFF / ON</p>
+              <p class="muted">Tramos exactos según eventos del ESP32. Tocá un tramo para ver sus datos.</p>
               <div class="chart-canvas-wrap"><canvas id="humidifierChart"></canvas></div>
+              <div id="humidifierPeriodStats" class="actuator-period-stats" aria-live="polite"></div>
             </article>
           </article>
 
@@ -143,8 +150,9 @@
             </div>
             <article class="card-lite chart-card chart-container timeline aligned-chart">
               <h4>Ventilación</h4>
-              <p class="muted">Estado operativo: OFF / ON</p>
+              <p class="muted">Tramos exactos según eventos del ESP32. Tocá un tramo para ver sus datos.</p>
               <div class="chart-canvas-wrap"><canvas id="ventilationChart"></canvas></div>
+              <div id="ventilationPeriodStats" class="actuator-period-stats" aria-live="polite"></div>
             </article>
             <article class="card-lite chart-card chart-container large aligned-chart">
               <h4>CO2</h4>

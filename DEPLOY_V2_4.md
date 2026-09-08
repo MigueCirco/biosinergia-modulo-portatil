@@ -10,7 +10,7 @@ Monitor serie: **115200 baudios**
 - La configuración productiva del Timer está guardada en `/devices/biosinergia_001/config/timer`.
 - `/devices/biosinergia_001/config/mode` debe permanecer en `manual` hasta terminar la carga y las comprobaciones iniciales.
 - Firmware esperado en `latest`: `biosinergia-fructificacion-v2.4-timer`.
-- PWA esperada: `BioSinergia Web v1.7.2`.
+- PWA esperada: `BioSinergia Web v1.8.0`.
 
 ## Checklist para el laboratorio
 

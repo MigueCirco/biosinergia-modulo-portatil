@@ -85,9 +85,11 @@
         <p class="muted">Configurá ciclos simples en minutos. Podés usar decimales con coma o punto, por ejemplo 0,5 minutos.</p>
         <p id="timerStatus" class="muted">Configuración timer lista para editar.</p>
 
-        <div class="timer-simple-summary" aria-live="polite">
+        <div class="timer-simple-summary timer-runtime-wrap" aria-live="polite">
           <h4>Estado en el ESP32</h4>
-          <p id="timerRuntimeStatus" class="muted">Esperando confirmación del firmware...</p>
+          <div id="timerRuntimeStatus" data-timer-panel>
+            <p class="muted">Esperando confirmación del firmware…</p>
+          </div>
         </div>
 
         <div class="timer-simple-summary" aria-live="polite">
@@ -126,14 +128,15 @@
               <label>Timer humidificador activo
                 <select id="timerHumidifierEnabled"><option value="true">Sí</option><option value="false">No</option></select>
               </label>
-              <label>Encender durante (minutos)
+              <label>Tiempo encendido (minutos)
                 <input id="timerHumidifierDefaultOnSec" type="text" inputmode="decimal" min="0.1" max="10" step="0.1" value="2" />
               </label>
-              <label>Repetir cada (minutos)
-                <input id="timerHumidifierDefaultOffMin" type="text" inputmode="decimal" min="0.5" max="240" step="0.5" value="40" />
+              <label>Tiempo apagado (minutos)
+                <input id="timerHumidifierDefaultOffMin" type="text" inputmode="decimal" min="0.1" max="240" step="0.1" value="40" />
               </label>
             </div>
-            <p id="timerHumidifierSummary" class="timer-natural-summary">El humidificador se encenderá 2 minutos cada 40 minutos.</p>
+            <div id="timerHumidifierCycleIndicator" class="cycle-indicator" aria-hidden="true"></div>
+            <p id="timerHumidifierSummary" class="timer-natural-summary">2 min encendido → 40 min apagado → repetir.</p>
           </article>
 
           <article class="timer-actuator-card timer-simple-card">
@@ -142,14 +145,15 @@
               <label>Timer ventilación activo
                 <select id="timerVentilationEnabled"><option value="true">Sí</option><option value="false">No</option></select>
               </label>
-              <label>Encender durante (minutos)
+              <label>Tiempo encendido (minutos)
                 <input id="timerVentilationDefaultOnSec" type="text" inputmode="decimal" min="0.1" max="10" step="0.1" value="1" />
               </label>
-              <label>Repetir cada (minutos)
-                <input id="timerVentilationDefaultOffMin" type="text" inputmode="decimal" min="0.5" max="240" step="0.5" value="30" />
+              <label>Tiempo apagado (minutos)
+                <input id="timerVentilationDefaultOffMin" type="text" inputmode="decimal" min="0.1" max="240" step="0.1" value="30" />
               </label>
             </div>
-            <p id="timerVentilationSummary" class="timer-natural-summary">La ventilación se encenderá 1 minuto cada 30 minutos.</p>
+            <div id="timerVentilationCycleIndicator" class="cycle-indicator" aria-hidden="true"></div>
+            <p id="timerVentilationSummary" class="timer-natural-summary">1 min encendida → 30 min apagada → repetir.</p>
           </article>
         </div>
 

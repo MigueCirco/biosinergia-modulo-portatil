@@ -8,7 +8,7 @@ const DEVICE_ID = "biosinergia_001";
 // Si usas token, agrégalo aquí. Para pruebas abiertas puede quedar vacío.
 const FIREBASE_AUTH = "";
 
-const WEB_VERSION = "BioSinergia Web v1.7.2";
+const WEB_VERSION = "BioSinergia Web v1.8.0";
 
 const PAGE = document.body?.dataset?.page || "home";
 const noop = () => {};
@@ -226,6 +226,7 @@ const els = {
   timerConfigSection: $("timerConfigSection"),
   timerStatus: $("timerStatus"),
   timerRuntimeStatus: $("timerRuntimeStatus"),
+  homeTimerPanel: $("homeTimerPanel"),
   timerEnabled: $("timerEnabled"),
   timerMode: $("timerMode"),
   timerTimezone: $("timerTimezone"),
@@ -248,6 +249,8 @@ const els = {
   timerVentilationEnabled: $("timerVentilationEnabled"),
   timerVentilationDefaultOnSec: $("timerVentilationDefaultOnSec"),
   timerVentilationDefaultOffMin: $("timerVentilationDefaultOffMin"),
+  timerHumidifierCycleIndicator: $("timerHumidifierCycleIndicator"),
+  timerVentilationCycleIndicator: $("timerVentilationCycleIndicator"),
   timerVentilationDayStart: $("timerVentilationDayStart"),
   timerVentilationDayEnd: $("timerVentilationDayEnd"),
   timerVentilationDayOnSec: $("timerVentilationDayOnSec"),
@@ -256,7 +259,13 @@ const els = {
   timerVentilationNightOffMin: $("timerVentilationNightOffMin"),
   useTimerTestValues: $("useTimerTestValues"),
   useTimerRecommendedValues: $("useTimerRecommendedValues"),
-  saveTimerConfig: $("saveTimerConfig")
+  saveTimerConfig: $("saveTimerConfig"),
+  analysisFiltersToggle: $("analysisFiltersToggle"),
+  analysisFiltersBody: $("analysisFiltersBody"),
+  analysisFiltersSummary: $("analysisFiltersSummary"),
+  hideAnalysisFilters: $("hideAnalysisFilters"),
+  humidifierPeriodStats: $("humidifierPeriodStats"),
+  ventilationPeriodStats: $("ventilationPeriodStats")
 };
 
 const diag = {
@@ -281,6 +290,8 @@ const state = {
   pendingCalibrationBySensor: {},
   co2ResetWaiting: false,
   config: null,
+  latestReceivedAtMs: null,
+  latestFetchFailed: false,
   lastLoadedSetpoints: null,
   recentHistory: [],
   campaignStats: { historyCount: 0, eventsCount: 0, firstReading: null, lastReading: null }
@@ -920,47 +931,94 @@ function renderData(data) {
   renderTimerRuntimeStatus(data);
 }
 
-function renderTimerRuntimeStatus(latest = {}) {
-  if (!hasElement("timerRuntimeStatus")) return;
+function formatCountdown(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
 
+function timerTelemetryAgeSec() {
+  return state.latestReceivedAtMs ? Math.floor((Date.now() - state.latestReceivedAtMs) / 1000) : Infinity;
+}
+
+function timerActuatorView(latest, actuator, label) {
+  const prefix = actuator === "humidifier" ? "timerHumidifier" : "timerVentilation";
+  const active = latest[`${prefix}Active`] === true;
+  const pending = latest[`${prefix}Pending`] === true;
+  const requested = latest[`${prefix}Requested`] === true;
+  const firmwareAgeSec = secondsSinceTimestamp(latest.timestamp);
+  const fresh = !state.latestFetchFailed && timerTelemetryAgeSec() <= 15 && firmwareAgeSec !== null && firmwareAgeSec <= 30;
+  const elapsedSinceFetch = fresh ? timerTelemetryAgeSec() : 0;
+  const rawRemaining = active ? latest[`${prefix}OnRemainingSec`] : latest[`${prefix}NextStartInSec`];
+  const remaining = rawRemaining === null || rawRemaining === undefined
+    ? null
+    : Math.max(0, Number(rawRemaining) - elapsedSinceFetch);
+  const configKey = actuator === "humidifier" ? "humidifier" : "ventilation";
+  const cycle = timerConfigFor(configKey);
+  const pauseSec = toNumberOrNull(latest.timerDelayBetweenActuatorsSec) ?? toNumberOrNull(state.config?.timer?.delayBetweenActuatorsSec) ?? 0;
+  const phaseTotal = active ? cycle.onMin * 60 : cycle.offMin * 60;
+  const elapsed = remaining !== null && phaseTotal > 0 ? Math.max(0, phaseTotal - Math.min(remaining, phaseTotal)) : null;
+  const progress = remaining !== null && phaseTotal > 0
+    ? Math.max(0, Math.min(100, ((phaseTotal - Math.min(remaining, phaseTotal)) / phaseTotal) * 100))
+    : 0;
+  let phase = active ? "Encendido" : "Apagado";
+  let explanation = active ? "Ciclo de trabajo en curso" : "Esperando el próximo ciclo";
+  const otherLabel = actuator === "humidifier" ? "La ventilación" : "El humidificador";
+  const otherPrefix = actuator === "humidifier" ? "timerVentilation" : "timerHumidifier";
+  if (pending) {
+    phase = "Esperando turno";
+    explanation = latest[`${otherPrefix}Active`] === true
+      ? `${otherLabel} está funcionando. Se activará cuando termine y se cumpla la pausa de seguridad.`
+      : "Esperando turno; se activará cuando se cumpla la pausa de seguridad.";
+  }
+  else if (requested && !active) explanation = "Solicitud recibida; esperando autorización segura";
+  return { actuator, label, active, pending, requested, remaining, elapsed, progress, phase, phaseTotal, cycle, pauseSec, explanation };
+}
+
+function timerActuatorCard(view, syncPaused) {
+  const stateClass = view.active ? "is-on" : view.pending ? "is-waiting" : "is-off";
+  const countdown = view.remaining === null ? "--:--" : formatCountdown(view.remaining);
+  const countdownLabel = view.active ? "Termina en" : "Próximo inicio en";
+  return `
+    <article class="timer-live-card ${stateClass}">
+      <div class="timer-live-card-head">
+        <div><span class="timer-live-kicker">${view.label}</span><strong>${view.phase}</strong></div>
+        <span class="timer-live-state">${view.active ? "ON" : view.pending ? "ESPERANDO TURNO" : "OFF"}</span>
+      </div>
+      <div class="timer-live-time-grid">
+        <div><span>${view.active ? "Encendido hace" : "Apagado hace"}</span><strong>${view.elapsed === null ? "--:--" : formatCountdown(view.elapsed)}</strong></div>
+        <div><span>${countdownLabel}</span><strong>${countdown}</strong></div>
+      </div>
+      <div class="timer-progress" role="progressbar" aria-label="Progreso del ciclo de ${view.label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(view.progress)}">
+        <span style="width:${view.progress.toFixed(1)}%"></span>
+      </div>
+      <div class="timer-progress-caption"><span>${view.elapsed === null ? "--" : formatDurationSeconds(view.elapsed)}</span><span>${formatDurationSeconds(view.phaseTotal)}</span></div>
+      <p class="timer-live-program"><strong>Programado:</strong> ${formatMinutesValue(view.cycle.onMin)} min ON · ${formatMinutesValue(view.cycle.offMin)} min OFF</p>
+      ${view.pending ? `<p class="timer-live-pause"><strong>Pausa entre equipos:</strong> ${formatDurationSeconds(view.pauseSec)}</p>` : ""}
+      <p>${syncPaused ? "Cuenta regresiva pausada hasta recuperar la conexión." : view.explanation}</p>
+    </article>`;
+}
+
+function renderTimerRuntimeStatus(latest = state.latest || {}) {
+  const panels = document.querySelectorAll("[data-timer-panel]");
+  if (!panels.length) return;
   const timerConfig = (state.config || {}).timer || {};
   const firmwareValue = String(latest.firmware || "").trim();
-  const firmwareLabel = firmwareValue || "sin identificar";
   const isTimerFirmware = firmwareValue.includes("v2.4-timer") && latest.timerConfigLoaded !== undefined;
-
-  if (!isTimerFirmware) {
-    els.timerRuntimeStatus.textContent = `Firmware detectado: ${firmwareLabel} · Esperando firmware v2.4 con diagnóstico Timer.`;
-    return;
-  }
-
-  const mode = getTimerMode(latest.mode);
+  const mode = getTimerMode(latest.mode ?? state.config?.mode);
   const timerLoaded = latest.timerConfigLoaded === true;
   const timerEnabled = latest.timerEnabled ?? timerConfig.enabled;
-  const timerMode = latest.timerMode ?? timerConfig.mode ?? "--";
   const mutualExclusion = latest.timerMutualExclusion ?? timerConfig.mutualExclusion;
-  const baseDetails = [
-    `Firmware detectado: ${firmwareLabel}`,
-    `Timer cargado: ${timerLoaded ? "sí" : "no"}`,
-    `Timer enabled: ${timerEnabled === true ? "sí" : "no"}`,
-    `Timer mode: ${timerMode}`,
-    `Exclusión mutua: ${mutualExclusion === true ? "activada" : "no confirmada"}`
-  ];
-
-  if (mode !== "timer") {
-    els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · ESP32 en modo ${modeLabel(mode)}; activá Timer para iniciar los ciclos.`;
-    return;
-  }
-
-  if (!timerLoaded) {
-    els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · El ESP32 todavía no confirmó la carga de /config/timer.`;
-    return;
-  }
-
-  if (timerEnabled !== true) {
-    els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · El timer está desactivado.`;
-    return;
-  }
-
+  const firmwareAgeSec = secondsSinceTimestamp(latest.timestamp);
+  const syncPaused = state.latestFetchFailed || timerTelemetryAgeSec() > 15 || firmwareAgeSec === null || firmwareAgeSec > 30;
+  const syncText = syncPaused
+    ? `Sincronización pausada${firmwareAgeSec !== null ? ` · último dato del ESP32 hace ${firmwareAgeSec} s` : ""}`
+    : `Sincronizado · actualizado hace ${timerTelemetryAgeSec()} s`;
+  const espStateText = !state.latestReceivedAtMs || firmwareAgeSec === null ? "ESP32: esperando datos" : syncPaused ? "ESP32 sin conexión reciente" : "ESP32 conectado";
   const statusLabels = {
     ready: "Timer listo",
     waiting_next_cycle: "Esperando el próximo ciclo",
@@ -971,37 +1029,37 @@ function renderTimerRuntimeStatus(latest = {}) {
     ventilation_active: "Ventilación encendida",
     ventilation_priority: "Ventilación encendida por prioridad",
     ventilation_cycle_finished: "Ciclo de ventilación finalizado",
-    waiting_safety_pause: "Esperando la pausa de seguridad",
-    config_not_loaded: "Configuración no cargada",
+    waiting_safety_pause: "Pausa de seguridad entre equipos",
+    config_not_loaded: "Configuración pendiente",
     disabled: "Timer desactivado",
-    unsupported_mode: "Tipo de timer no compatible",
+    unsupported_mode: "Timer no compatible",
     inactive: "Timer inactivo"
   };
-
   const status = String(latest.timerStatus || "ready");
-  const details = [];
-  const activeEquipment = latest.timerVentilationActive === true
-    ? "ventilación"
-    : latest.timerHumidifierActive === true
-      ? "humidificador"
-      : "ninguno";
-  const requested = [];
-  const pending = [];
-  if (latest.timerHumidifierRequested === true) requested.push("humidificador");
-  if (latest.timerVentilationRequested === true) requested.push("ventilación");
-  if (latest.timerHumidifierPending === true) pending.push("humidificador");
-  if (latest.timerVentilationPending === true) pending.push("ventilación");
-
-  details.push(`Equipo activo: ${activeEquipment}`);
-  details.push(`Solicitud: ${requested.length ? requested.join(" + ") : "ninguna"}`);
-  details.push(`Pendiente: ${pending.length ? pending.join(" + ") : "ninguno"}`);
-
-  if (latest.timerHumidifierActive === true) details.push(`Humidificador: ${formatValue(latest.timerHumidifierOnRemainingSec)} s restantes`);
-  if (latest.timerVentilationActive === true) details.push(`Ventilación: ${formatValue(latest.timerVentilationOnRemainingSec)} s restantes`);
-  if (latest.timerHumidifierNextStartInSec !== null && latest.timerHumidifierNextStartInSec !== undefined) details.push(`Próximo humidificador: ${formatValue(latest.timerHumidifierNextStartInSec)} s`);
-  if (latest.timerVentilationNextStartInSec !== null && latest.timerVentilationNextStartInSec !== undefined) details.push(`Próxima ventilación: ${formatValue(latest.timerVentilationNextStartInSec)} s`);
-
-  els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · ${statusLabels[status] || status} · ${details.join(" · ")}`;
+  const statusText = !isTimerFirmware
+    ? `Firmware ${firmwareValue || "sin identificar"}: falta telemetría Timer v2.4.`
+    : mode !== "timer"
+      ? `El ESP32 está en modo ${modeLabel(mode)}. Activá Timer para iniciar los ciclos.`
+      : !timerLoaded
+        ? "El ESP32 todavía no confirmó la configuración del Timer."
+        : timerEnabled !== true
+          ? "El temporizador está desactivado."
+          : statusLabels[status] || "Timer en funcionamiento";
+  const humidifier = timerActuatorView(latest, "humidifier", "Humidificador");
+  const ventilation = timerActuatorView(latest, "ventilation", "Ventilación");
+  const html = `
+    <div class="timer-live-meta">
+      <span class="status-chip ${mode === "timer" ? "chip-ok" : "chip-muted"}">Modo ${modeLabel(mode)}</span>
+      <span class="status-chip ${syncPaused ? "chip-warning" : "chip-ok"}">${espStateText}</span>
+      <span class="status-chip ${timerLoaded ? "chip-ok" : "chip-warning"}">${timerLoaded ? "Configuración cargada" : "Configuración pendiente"}</span>
+      <span class="status-chip ${syncPaused ? "chip-warning" : "chip-ok"}">${syncText}</span>
+    </div>
+    <p class="timer-live-message"><strong>${statusText}</strong>${mutualExclusion === true ? " · Exclusión mutua activa" : ""}</p>
+    <div class="timer-live-grid">
+      ${timerActuatorCard(humidifier, syncPaused)}
+      ${timerActuatorCard(ventilation, syncPaused)}
+    </div>`;
+  panels.forEach((panel) => { panel.innerHTML = html; });
 }
 
 function updateCompactStatusView() {
@@ -1063,13 +1121,17 @@ async function fetchLatest() {
 
     const latest = await response.json();
     state.latest = latest;
+    state.latestReceivedAtMs = Date.now();
+    state.latestFetchFailed = false;
     renderData(latest);
     updateCalibrationView();
     updateRefreshTime();
     updateDiagnostics();
   } catch (error) {
     console.error("Error al consultar latest:", error);
+    state.latestFetchFailed = true;
     setStatus("Sin conexión", "status-error");
+    renderTimerRuntimeStatus();
     updateRefreshTime();
     updateDiagnostics();
   }
@@ -1189,6 +1251,7 @@ function normalizeHistoryRecords(data) {
     const timestamp = Number.isFinite(tsRaw) && tsRaw > 100000 ? tsRaw : null;
     return {
       id,
+      type: value.type ?? value.eventType ?? null,
       timestamp,
       date: timestamp ? new Date(normalizeTimestamp(timestamp)) : null,
       temperatura: toNumberOrNull(rec.temperatura),
@@ -1213,7 +1276,8 @@ function normalizeEventRecords(data) {
       id,
       timestamp,
       date: timestamp ? new Date(timestamp) : null,
-      relay: value.relay ?? value.actuator ?? value.output ?? null,
+      relay: value.relay ?? value.output ?? null,
+      actuator: value.actuator ?? null,
       from: value.from ?? value.previous ?? null,
       to: value.to ?? value.state ?? value.value ?? null,
       mode: value.mode ?? value.modo ?? null,
@@ -1334,9 +1398,17 @@ function createLineChart(canvas, label, records, field, color, chartOptions={}){
             const record = ctx.raw?.record || {};
             if (isActuator) {
               const stateText = ctx.parsed.y === 1 ? "ON" : ctx.parsed.y === 0 ? "OFF" : "Sin dato";
-              const modeText = record.mode ? ` · modo ${modeLabel(record.mode)}` : "";
-              const durationText = record.durationSec ? ` · duración ${record.durationSec} s` : "";
-              return `${label}: ${stateText}${modeText}${durationText}`;
+              const activation = record.activation;
+              if (activation) {
+                return [
+                  `${label}: ${stateText}`,
+                  `Inicio: ${formatTimestamp(activation.start)}`,
+                  `Fin: ${activation.open ? "en curso" : formatTimestamp(activation.end)}`,
+                  `Duración: ${formatDurationSeconds((activation.end - activation.start) / 1000)}`,
+                  `Modo: ${modeLabel(activation.mode || record.mode || "--")}`
+                ];
+              }
+              return `${label}: ${stateText}${record.mode ? ` · modo ${modeLabel(record.mode)}` : ""}`;
             }
             const valueText = ctx.parsed.y === null || ctx.parsed.y === undefined ? "Sin dato" : `${Number(ctx.parsed.y).toFixed(2)} ${unit}`.trim();
             const status = record.status ? ` · estado ${record.status}` : "";
@@ -1401,9 +1473,9 @@ function timerConfigFor(actuator) {
   return getDefaultCycleMinutes(timer?.[actuator]?.defaultCycle || {}, fallback);
 }
 function eventMatchesActuator(event, field) {
-  const relayText = String(event?.relay || "").toLowerCase();
-  if (field === "relay1") return relayText.includes("relay1") || relayText.includes("humid");
-  if (field === "relay2") return relayText.includes("relay2") || relayText.includes("vent") || relayText.includes("extract") || relayText.includes("intract");
+  const relayText = `${event?.relay ?? ""} ${event?.actuator ?? ""}`.toLowerCase();
+  if (field === "relay1") return /(^|\s)(1|relay1)(\s|$)/.test(relayText) || relayText.includes("humid");
+  if (field === "relay2") return /(^|\s)(2|relay2)(\s|$)/.test(relayText) || relayText.includes("vent") || relayText.includes("extract") || relayText.includes("intract");
   return false;
 }
 function analyzeActuatorTimer(records, field, actuator, events = []) {
@@ -1413,7 +1485,8 @@ function analyzeActuatorTimer(records, field, actuator, events = []) {
   const interval = averageIntervalMinutes(starts);
   const durationAvg = summarize(durations);
   const cfg = timerConfigFor(actuator);
-  const compatible = interval !== null && cfg.offMin ? Math.abs(interval - cfg.offMin) <= Math.max(3, cfg.offMin * 0.25) : null;
+  const configuredInterval = cfg.onMin + cfg.offMin;
+  const compatible = interval !== null && configuredInterval ? Math.abs(interval - configuredInterval) <= Math.max(3, configuredInterval * 0.25) : null;
   return { starts, activations: starts.length, interval, durationAvg, cfg, compatible };
 }
 function timerStatusText(analysis) {
@@ -1430,7 +1503,7 @@ function renderTimerAnalysis(records, events = []) {
   els.timerAnalysis.innerHTML = analyses.map(({ title, data }) => `
     <article class="timer-analysis-card ${data.compatible === false ? "needs-review" : ""}">
       <h4>${title}</h4>
-      <p><strong>Configurado:</strong> ${formatMinutesValue(data.cfg.onMin)} min cada ${formatMinutesValue(data.cfg.offMin)} min</p>
+      <p><strong>Configurado:</strong> ${formatMinutesValue(data.cfg.onMin)} min ON → ${formatMinutesValue(data.cfg.offMin)} min OFF</p>
       <p><strong>Detectado:</strong> ${data.activations} activaciones</p>
       <p><strong>Intervalo promedio:</strong> ${data.interval === null ? "--" : `${data.interval.toFixed(1)} min`}</p>
       <p><strong>Duración promedio ON:</strong> ${data.durationAvg === null ? "--" : `${data.durationAvg.toFixed(0)} s`}</p>
@@ -1487,6 +1560,13 @@ async function fetchAndRenderCharts(){
     const minTime = records[0].date.getTime();
     const maxTime = records[records.length - 1].date.getTime();
     const tickLimit = getChartTickLimit();
+    const normalizedEvents = normalizeEventRecords(eventsData);
+    const humidifierTimeline = buildActuatorEventTimeline(normalizedEvents, "relay1", minTime, maxTime);
+    const ventilationTimeline = buildActuatorEventTimeline(normalizedEvents, "relay2", minTime, maxTime);
+    const humidifierChartRecords = humidifierTimeline.usedEvents ? humidifierTimeline.records : chartRecords;
+    const ventilationChartRecords = ventilationTimeline.usedEvents ? ventilationTimeline.records : chartRecords;
+    const humidifierStats = actuatorStats(humidifierTimeline, records, "relay1", minTime, maxTime);
+    const ventilationStats = actuatorStats(ventilationTimeline, records, "relay2", minTime, maxTime);
     const cfg=state.config||{};
     const ranges = {
       temp: getConfiguredRange(cfg, "tempMin", "tempMax", 16, 21),
@@ -1497,8 +1577,8 @@ async function fetchAndRenderCharts(){
     const common = { minTime, maxTime, maxTicksLimit: tickLimit };
     chartInstances.temp = createLineChart(els.tempChart,"Temperatura",chartRecords,"temperatura","#2ca76b",{...common,unit:"°C",optimalRange:ranges.temp});
     chartInstances.hum = createLineChart(els.humChart,"Humedad ambiente",chartRecords,"humedadAmbiente","#2e8b9f",{...common,unit:"%",optimalRange:ranges.hum});
-    chartInstances.humidifier = createLineChart(els.humidifierChart,"Humidificador",chartRecords,"relay1","#3b82f6",{...common,actuator:true,yAxisConfig:{min:0,max:1,ticks:{stepSize:1,callback:(v)=>v===1?"ON":"OFF"}}});
-    chartInstances.ventilation = createLineChart(els.ventilationChart,"Ventilación",chartRecords,"relay2","#f97316",{...common,actuator:true,yAxisConfig:{min:0,max:1,ticks:{stepSize:1,callback:(v)=>v===1?"ON":"OFF"}}});
+    chartInstances.humidifier = createLineChart(els.humidifierChart,"Humidificador",humidifierChartRecords,"relay1","#3b82f6",{...common,actuator:true,yAxisConfig:{min:0,max:1,ticks:{stepSize:1,callback:(v)=>v===1?"ON":"OFF"}}});
+    chartInstances.ventilation = createLineChart(els.ventilationChart,"Ventilación",ventilationChartRecords,"relay2","#f97316",{...common,actuator:true,yAxisConfig:{min:0,max:1,ticks:{stepSize:1,callback:(v)=>v===1?"ON":"OFF"}}});
     chartInstances.co2 = createLineChart(els.co2Chart,"CO2",chartRecords,"co2","#0f766e",{...common,unit:"ppm",optimalRange:ranges.co2});
     if (rawRecords.length && resolution > 0) {
       const addRaw = (chart, field, label) => chart?.data?.datasets?.push({ label, data: rawRecords.map((r) => chartPoint(r, field)), borderColor:"rgba(100,116,139,.35)", backgroundColor:"rgba(100,116,139,.35)", pointRadius:0, borderWidth:1, tension:0, parsing:false });
@@ -1513,8 +1593,10 @@ async function fetchAndRenderCharts(){
     const co2Vals = preparedInfo.prepared.map(r=>r.co2).filter(v=>v!==null);
     const humIn = pctInRange(humVals,ranges.hum.yMin,ranges.hum.yMax);
     const co2In = pctInRange(co2Vals,ranges.co2.yMin,ranges.co2.yMax);
-    const humidifierActivations = countActivations(records, "relay1");
-    const ventilationActivations = countActivations(records, "relay2");
+    const humidifierActivations = humidifierStats.activations;
+    const ventilationActivations = ventilationStats.activations;
+    renderActuatorPeriodStats(els.humidifierPeriodStats, humidifierStats);
+    renderActuatorPeriodStats(els.ventilationPeriodStats, ventilationStats);
     const validMeasurements = records.length - preparedInfo.discardedRecords;
     const co2Stats = { validRatio: records.length ? co2Vals.length / records.length : 0 };
     els.chartsSummary.innerHTML = [
@@ -1538,7 +1620,7 @@ async function fetchAndRenderCharts(){
     if (quickMessages.some((m) => m.includes("humidificador") && m.includes("subir"))) interpretations.push("Humidificador tuvo efecto visible sobre humedad");
     if (quickMessages.some((m) => m.includes("ventilación") && m.includes("humedad tendió a bajar"))) interpretations.push("Ventilación redujo humedad después de activarse");
     els.chartsInterpretation.innerHTML = interpretations.map((text) => `<span class="status-chip chip-ok">${text}</span>`).join("");
-    renderTimerAnalysis(records, normalizeEventRecords(eventsData));
+    renderTimerAnalysis(records, normalizedEvents);
     els.co2FilterNotice.hidden = !(preparedInfo.invalidCo2 > 0 || co2Stats.validRatio < 0.75);
     els.technicalChartDetails.innerHTML = `
       <p><strong>Rango:</strong> ${range}</p><p><strong>Resolución:</strong> ${resolution ? `${resolution} min` : "datos crudos"}</p>
@@ -1870,7 +1952,7 @@ const timerDefaults = {
   fallbackIfSensorsInvalid: true,
   humidifier: {
     enabled: true,
-    defaultCycle: { onSec: 120, offMin: 40 },
+    defaultCycle: { onSec: 120, offMin: 42, onMinUi: 2, offMinUi: 40, offMinUiSemantics: "off_duration" },
     windows: [
       { name: "Horas de mayor calor", start: "11:00", end: "18:00", onSec: 45, offMin: 10 },
       { name: "Noche", start: "18:00", end: "11:00", onSec: 30, offMin: 20 }
@@ -1878,7 +1960,7 @@ const timerDefaults = {
   },
   ventilation: {
     enabled: true,
-    defaultCycle: { onSec: 60, offMin: 30 },
+    defaultCycle: { onSec: 60, offMin: 31, onMinUi: 1, offMinUi: 30, offMinUiSemantics: "off_duration" },
     windows: [
       { name: "Horas de mayor calor", start: "11:00", end: "18:00", onSec: 60, offMin: 15 },
       { name: "Noche", start: "18:00", end: "11:00", onSec: 45, offMin: 25 }
@@ -1909,8 +1991,87 @@ function updateTimerVisibility(mode) {
 
 function getDefaultCycleMinutes(cycle = {}, fallback = {}) {
   const onMin = toNumberOrNull(cycle.onMinUi) ?? secondsToMinutes(cycle.onSec) ?? secondsToMinutes(fallback.onSec) ?? 0;
-  const offMin = toNumberOrNull(cycle.offMinUi) ?? toNumberOrNull(cycle.offMin) ?? toNumberOrNull(fallback.offMin) ?? 0;
+  const explicitlyOffDuration = cycle.offMinUiSemantics === "off_duration";
+  const fallbackOnMin = secondsToMinutes(fallback.onSec) ?? 0;
+  const fallbackOff = fallback.offMinUiSemantics === "off_duration"
+    ? (toNumberOrNull(fallback.offMinUi) ?? Math.max(0, (toNumberOrNull(fallback.offMin) ?? 0) - fallbackOnMin))
+    : Math.max(0, (toNumberOrNull(fallback.offMin) ?? 0) - fallbackOnMin);
+  const legacyInterval = toNumberOrNull(cycle.offMin);
+  const offMin = explicitlyOffDuration
+    ? (toNumberOrNull(cycle.offMinUi) ?? (legacyInterval === null ? fallbackOff : Math.max(0, legacyInterval - onMin)))
+    : (legacyInterval === null ? fallbackOff : Math.max(0, legacyInterval - onMin));
   return { onMin, offMin };
+}
+function eventBoolean(value) {
+  if (value === true || value === 1 || value === "1" || String(value).toLowerCase() === "on" || String(value).toLowerCase() === "true") return true;
+  if (value === false || value === 0 || value === "0" || String(value).toLowerCase() === "off" || String(value).toLowerCase() === "false") return false;
+  return null;
+}
+function formatDurationSeconds(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  if (total < 60) return `${total} s`;
+  const minutes = Math.floor(total / 60);
+  const secs = total % 60;
+  return secs ? `${minutes} min ${secs} s` : `${minutes} min`;
+}
+function buildActuatorEventTimeline(events, field, minTime, maxTime) {
+  const changes = events
+    .filter((event) => eventMatchesActuator(event, field) && eventBoolean(event.to) !== null)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  if (!changes.length) return { records: [], intervals: [], usedEvents: false };
+  const intervals = [];
+  let activeStart = null;
+  let activeMode = null;
+  changes.forEach((event) => {
+    const nextState = eventBoolean(event.to);
+    if (nextState && activeStart === null) {
+      activeStart = event.timestamp;
+      activeMode = event.mode;
+    } else if (!nextState && activeStart !== null) {
+      intervals.push({ start: activeStart, end: event.timestamp, mode: event.mode || activeMode, open: false });
+      activeStart = null;
+      activeMode = null;
+    }
+  });
+  if (activeStart !== null) intervals.push({ start: activeStart, end: maxTime, mode: activeMode, open: true });
+  const overlapping = intervals.filter((interval) => interval.end >= minTime && interval.start <= maxTime);
+  const activeAtMin = overlapping.find((interval) => interval.start <= minTime && interval.end >= minTime);
+  const records = [{ date: new Date(minTime), [field]: activeAtMin ? 1 : 0, mode: activeAtMin?.mode ?? null, activation: activeAtMin ? { ...activeAtMin, end: Math.min(activeAtMin.end, maxTime) } : null }];
+  overlapping.forEach((interval) => {
+    const visibleStart = Math.max(interval.start, minTime);
+    const visibleEnd = Math.min(interval.end, maxTime);
+    const activation = { ...interval, end: visibleEnd };
+    if (visibleStart > minTime) records.push({ date: new Date(visibleStart), [field]: 1, mode: interval.mode, activation });
+    records.push({ date: new Date(visibleEnd), [field]: interval.open && visibleEnd === maxTime ? 1 : 0, mode: interval.mode, activation });
+  });
+  if (records.at(-1)?.date?.getTime() < maxTime) records.push({ date: new Date(maxTime), [field]: 0, mode: null });
+  records.sort((a, b) => a.date.getTime() - b.date.getTime() || (b[field] - a[field]));
+  return { records, intervals: overlapping, usedEvents: true };
+}
+function actuatorStats(timeline, fallbackRecords, field, minTime, maxTime) {
+  if (timeline.usedEvents) {
+    const durations = timeline.intervals.map((interval) => (Math.min(interval.end, maxTime) - Math.max(interval.start, minTime)) / 1000).filter((value) => value >= 0);
+    const starts = timeline.intervals.filter((interval) => interval.start >= minTime && interval.start <= maxTime);
+    return {
+      activations: starts.length,
+      totalSec: durations.reduce((sum, value) => sum + value, 0),
+      averageSec: summarize(durations),
+      lastStart: timeline.intervals.length ? Math.max(...timeline.intervals.map((interval) => interval.start)) : null,
+      source: "eventos exactos"
+    };
+  }
+  const durations = getOnDurations(fallbackRecords, field);
+  const starts = getActivationStarts(fallbackRecords, field);
+  return { activations: starts.length, totalSec: durations.reduce((sum, value) => sum + value, 0), averageSec: summarize(durations), lastStart: starts.at(-1) ?? null, source: "historial de mediciones" };
+}
+function renderActuatorPeriodStats(element, stats) {
+  if (!element) return;
+  element.innerHTML = `
+    <div><span>Activaciones</span><strong>${stats.activations}</strong></div>
+    <div><span>Tiempo ON</span><strong>${formatDurationSeconds(stats.totalSec)}</strong></div>
+    <div><span>Promedio ON</span><strong>${stats.averageSec === null ? "--" : formatDurationSeconds(stats.averageSec)}</strong></div>
+    <div><span>Último inicio</span><strong>${stats.lastStart ? formatTimestamp(stats.lastStart) : "--"}</strong></div>
+    <small>Fuente: ${stats.source}</small>`;
 }
 
 function updateTimerMutualNote() {
@@ -1925,15 +2086,15 @@ function updateTimerMutualNote() {
 
 function updateTimerSummaries() {
   const humidifierOn = parseMinutesInput(els.timerHumidifierDefaultOnSec?.value);
-  const humidifierEvery = parseMinutesInput(els.timerHumidifierDefaultOffMin?.value);
+  const humidifierOff = parseMinutesInput(els.timerHumidifierDefaultOffMin?.value);
   const ventilationOn = parseMinutesInput(els.timerVentilationDefaultOnSec?.value);
-  const ventilationEvery = parseMinutesInput(els.timerVentilationDefaultOffMin?.value);
+  const ventilationOff = parseMinutesInput(els.timerVentilationDefaultOffMin?.value);
   const delay = parseMinutesInput(els.timerDelayBetweenActuatorsSec?.value);
-  const humidifierText = humidifierOn !== null && humidifierEvery !== null
-    ? `El humidificador se encenderá ${formatDurationFromMinutes(humidifierOn)} cada ${formatDurationFromMinutes(humidifierEvery)}.`
+  const humidifierText = humidifierOn !== null && humidifierOff !== null
+    ? `${formatDurationFromMinutes(humidifierOn)} encendido → ${formatDurationFromMinutes(humidifierOff)} apagado → repetir.`
     : "Ingresá los minutos del humidificador para ver el resumen.";
-  const ventilationText = ventilationOn !== null && ventilationEvery !== null
-    ? `La ventilación se encenderá ${formatDurationFromMinutes(ventilationOn)} cada ${formatDurationFromMinutes(ventilationEvery)}.`
+  const ventilationText = ventilationOn !== null && ventilationOff !== null
+    ? `${formatDurationFromMinutes(ventilationOn)} encendida → ${formatDurationFromMinutes(ventilationOff)} apagada → repetir.`
     : "Ingresá los minutos de ventilación para ver el resumen.";
   const delayText = delay !== null
     ? `Entre un equipo y otro habrá una pausa de ${formatDurationFromMinutes(delay)}.`
@@ -1941,11 +2102,19 @@ function updateTimerSummaries() {
   els.timerHumidifierSummary.textContent = humidifierText;
   els.timerVentilationSummary.textContent = ventilationText;
   els.timerDelaySummary.textContent = delayText;
+  const renderCycleIndicator = (element, onMin, offMin, active) => {
+    if (!element || onMin === null || offMin === null) return;
+    const total = Math.max(onMin + offMin, 0.1);
+    const onWidth = Math.max(5, Math.min(95, (onMin / total) * 100));
+    element.innerHTML = `<span class="cycle-on ${active ? "is-current" : ""}" style="width:${onWidth}%">ON</span><span class="cycle-off ${active ? "" : "is-current"}" style="width:${100 - onWidth}%">OFF</span>`;
+  };
+  renderCycleIndicator(els.timerHumidifierCycleIndicator, humidifierOn, humidifierOff, state.latest?.timerHumidifierActive === true);
+  renderCycleIndicator(els.timerVentilationCycleIndicator, ventilationOn, ventilationOff, state.latest?.timerVentilationActive === true);
   if (els.timerCompactSummary) {
     const exclusion = readSelectBoolean(els.timerMutualExclusion) ? "activada" : "desactivada";
     els.timerCompactSummary.innerHTML = `
-      <p><strong>Humidificador:</strong> ${humidifierOn !== null && humidifierEvery !== null ? `${formatMinutesValue(humidifierOn)} min encendido cada ${formatMinutesValue(humidifierEvery)} min` : "--"}</p>
-      <p><strong>Ventilación:</strong> ${ventilationOn !== null && ventilationEvery !== null ? `${formatMinutesValue(ventilationOn)} min encendida cada ${formatMinutesValue(ventilationEvery)} min` : "--"}</p>
+      <p><strong>Humidificador:</strong> ${humidifierOn !== null && humidifierOff !== null ? `${formatMinutesValue(humidifierOn)} min ON → ${formatMinutesValue(humidifierOff)} min OFF` : "--"}</p>
+      <p><strong>Ventilación:</strong> ${ventilationOn !== null && ventilationOff !== null ? `${formatMinutesValue(ventilationOn)} min ON → ${formatMinutesValue(ventilationOff)} min OFF` : "--"}</p>
       <p><strong>Pausa:</strong> ${delay !== null ? `${formatMinutesValue(delay)} min` : "--"}</p>
       <p><strong>Exclusión mutua:</strong> ${exclusion}</p>
     `;
@@ -1974,8 +2143,8 @@ function hydrateTimerForm(timer = {}) {
   const humidifierNight = merged.humidifier.windows?.[1] || timerDefaults.humidifier.windows[1];
   const ventilationDay = merged.ventilation.windows?.[0] || timerDefaults.ventilation.windows[0];
   const ventilationNight = merged.ventilation.windows?.[1] || timerDefaults.ventilation.windows[1];
-  const humidifierDefault = getDefaultCycleMinutes(merged.humidifier.defaultCycle, timerDefaults.humidifier.defaultCycle);
-  const ventilationDefault = getDefaultCycleMinutes(merged.ventilation.defaultCycle, timerDefaults.ventilation.defaultCycle);
+  const humidifierDefault = getDefaultCycleMinutes((timer.humidifier || {}).defaultCycle || {}, timerDefaults.humidifier.defaultCycle);
+  const ventilationDefault = getDefaultCycleMinutes((timer.ventilation || {}).defaultCycle || {}, timerDefaults.ventilation.defaultCycle);
   const delayMinutes = toNumberOrNull(merged.delayBetweenActuatorsMinUi) ?? secondsToMinutes(merged.delayBetweenActuatorsSec) ?? secondsToMinutes(timerDefaults.delayBetweenActuatorsSec);
 
   setSelectBoolean(els.timerEnabled, merged.enabled);
@@ -2061,9 +2230,9 @@ function useTimerRecommendedValues() {
 
 function buildTimerPayload() {
   const humidifierOnMin = readTimerMinutes("timerHumidifierDefaultOnSec", 0.1, 10);
-  const humidifierOffMin = readTimerMinutes("timerHumidifierDefaultOffMin", 0.5, 240);
+  const humidifierOffMin = readTimerMinutes("timerHumidifierDefaultOffMin", 0.1, 240);
   const ventilationOnMin = readTimerMinutes("timerVentilationDefaultOnSec", 0.1, 10);
-  const ventilationOffMin = readTimerMinutes("timerVentilationDefaultOffMin", 0.5, 240);
+  const ventilationOffMin = readTimerMinutes("timerVentilationDefaultOffMin", 0.1, 240);
   const delayBetweenActuatorsMin = readTimerMinutes("timerDelayBetweenActuatorsSec", 0, 10);
   const humidifierDayStart = readTimerTime("timerHumidifierDayStart", "Franja día/calor inicio humidificador");
   const humidifierDayEnd = readTimerTime("timerHumidifierDayEnd", "Franja día/calor fin humidificador");
@@ -2076,14 +2245,16 @@ function buildTimerPayload() {
     mutualExclusion: true,
     delayBetweenActuatorsSec: minutesToSeconds(delayBetweenActuatorsMin),
     delayBetweenActuatorsMinUi: delayBetweenActuatorsMin,
+    uiCycleSemantics: "on_off_duration",
     fallbackIfSensorsInvalid: true,
     humidifier: {
       enabled: readSelectBoolean(els.timerHumidifierEnabled),
       defaultCycle: {
         onSec: minutesToSeconds(humidifierOnMin),
-        offMin: humidifierOffMin,
+        offMin: humidifierOnMin + humidifierOffMin,
         onMinUi: humidifierOnMin,
-        offMinUi: humidifierOffMin
+        offMinUi: humidifierOffMin,
+        offMinUiSemantics: "off_duration"
       },
       windows: [
         {
@@ -2106,9 +2277,10 @@ function buildTimerPayload() {
       enabled: readSelectBoolean(els.timerVentilationEnabled),
       defaultCycle: {
         onSec: minutesToSeconds(ventilationOnMin),
-        offMin: ventilationOffMin,
+        offMin: ventilationOnMin + ventilationOffMin,
         onMinUi: ventilationOnMin,
-        offMinUi: ventilationOffMin
+        offMinUi: ventilationOffMin,
+        offMinUiSemantics: "off_duration"
       },
       windows: [
         {
@@ -2355,12 +2527,12 @@ function buildTimerCompactLines(timer = {}) {
       defaultCycle: { ...timerDefaults.ventilation.defaultCycle, ...((timer.ventilation || {}).defaultCycle || {}) }
     }
   };
-  const humidifier = getDefaultCycleMinutes(merged.humidifier.defaultCycle, timerDefaults.humidifier.defaultCycle);
-  const ventilation = getDefaultCycleMinutes(merged.ventilation.defaultCycle, timerDefaults.ventilation.defaultCycle);
+  const humidifier = getDefaultCycleMinutes((timer.humidifier || {}).defaultCycle || {}, timerDefaults.humidifier.defaultCycle);
+  const ventilation = getDefaultCycleMinutes((timer.ventilation || {}).defaultCycle || {}, timerDefaults.ventilation.defaultCycle);
   const delay = toNumberOrNull(merged.delayBetweenActuatorsMinUi) ?? secondsToMinutes(merged.delayBetweenActuatorsSec) ?? 0;
   return {
-    humidifier: `${formatMinutesValue(humidifier.onMin)} min encendido cada ${formatMinutesValue(humidifier.offMin)} min`,
-    ventilation: `${formatMinutesValue(ventilation.onMin)} min encendida cada ${formatMinutesValue(ventilation.offMin)} min`,
+    humidifier: `${formatMinutesValue(humidifier.onMin)} min encendido → ${formatMinutesValue(humidifier.offMin)} min apagado → repetir`,
+    ventilation: `${formatMinutesValue(ventilation.onMin)} min encendida → ${formatMinutesValue(ventilation.offMin)} min apagada → repetir`,
     delay: `${formatMinutesValue(delay)} min`,
     exclusion: merged.mutualExclusion === true ? "activada" : "desactivada"
   };
@@ -2422,6 +2594,7 @@ function renderConfig(config) {
   renderSetSummary();
   renderAutomaticDecision();
   if (els.overallStatusCard) renderHomeOverview();
+  renderTimerRuntimeStatus();
 }
 
 async function fetchConfig() {
@@ -2517,13 +2690,35 @@ on(els.restoreLoadedSetpoints, "click", restoreLoadedSetpoints);
 setpointFields.forEach((field) => {
   on(els[field], field === "mutualExclusion" ? "change" : "input", renderAutoSetpointsPreview);
 });
-on(els.refreshCharts, "click", fetchAndRenderCharts);
-on(els.chartRangeSelect, "change", fetchAndRenderCharts);
-on(els.chartTickSelect, "change", fetchAndRenderCharts);
-on(els.chartResolutionSelect, "change", fetchAndRenderCharts);
-on(els.excludeInvalidCo2, "change", fetchAndRenderCharts);
-on(els.excludeSuspectData, "change", fetchAndRenderCharts);
-on(els.showRawData, "change", fetchAndRenderCharts);
+function setAnalysisFiltersOpen(open) {
+  if (!hasElement("analysisFiltersBody")) return;
+  els.analysisFiltersBody.hidden = !open;
+  els.analysisFiltersToggle.setAttribute("aria-expanded", String(open));
+  els.analysisFiltersToggle.classList.toggle("is-open", open);
+}
+function updateAnalysisFiltersSummary() {
+  if (!hasElement("analysisFiltersSummary")) return;
+  const range = els.chartRangeSelect?.selectedOptions?.[0]?.textContent || "Rango actual";
+  const resolution = els.chartResolutionSelect?.selectedOptions?.[0]?.textContent || "datos crudos";
+  const flags = [];
+  if (shouldExcludeInvalidCo2()) flags.push("CO2 filtrado");
+  if (shouldExcludeSuspectData()) flags.push("sospechosos ocultos");
+  els.analysisFiltersSummary.textContent = `${range} · ${resolution.toLowerCase()}${flags.length ? ` · ${flags.join(" · ")}` : ""}`;
+}
+function refreshChartsFromControls() {
+  updateAnalysisFiltersSummary();
+  if (window.innerWidth <= 768) setAnalysisFiltersOpen(false);
+  return fetchAndRenderCharts();
+}
+on(els.analysisFiltersToggle, "click", () => setAnalysisFiltersOpen(els.analysisFiltersBody.hidden));
+on(els.hideAnalysisFilters, "click", () => setAnalysisFiltersOpen(false));
+on(els.refreshCharts, "click", refreshChartsFromControls);
+on(els.chartRangeSelect, "change", refreshChartsFromControls);
+on(els.chartTickSelect, "change", refreshChartsFromControls);
+on(els.chartResolutionSelect, "change", refreshChartsFromControls);
+on(els.excludeInvalidCo2, "change", refreshChartsFromControls);
+on(els.excludeSuspectData, "change", refreshChartsFromControls);
+on(els.showRawData, "change", refreshChartsFromControls);
 
 document.querySelectorAll("button[data-relay]").forEach((button) => {
   button.addEventListener("click", () => {
@@ -2548,9 +2743,11 @@ function initPage() {
     runEvery(fetchConfig, historyRefreshMs);
     runEvery(fetchCalibration, historyRefreshMs);
     setInterval(updateReadingAge, 1000);
+    setInterval(renderTimerRuntimeStatus, 1000);
     return;
   }
   if (PAGE === "graficos") {
+    updateAnalysisFiltersSummary();
     fetchConfig().then(fetchAndRenderCharts);
     setInterval(fetchConfig, historyRefreshMs);
     setInterval(fetchAndRenderCharts, chartsRefreshMs);
@@ -2566,6 +2763,7 @@ function initPage() {
   if (PAGE === "configuracion") {
     runEvery(fetchConfig, historyRefreshMs);
     runEvery(fetchLatest, refreshMs);
+    setInterval(renderTimerRuntimeStatus, 1000);
     return;
   }
   if (PAGE === "admin") {
@@ -2577,6 +2775,42 @@ function initPage() {
     runEvery(refreshCampaignSummary, historyRefreshMs);
     setInterval(updateReadingAge, 1000);
   }
+}
+
+function initPersistentNavigation() {
+  const headerNav = document.querySelector(".site-nav");
+  if (!headerNav) return;
+  const links = [
+    ["home", "⌂", "Inicio", "index.html"],
+    ["graficos", "⌁", "Gráficos", "graficos.html"],
+    ["calibracion", "◉", "Calibrar", "calibracion.html"],
+    ["configuracion", "⚙", "Configurar", "configuracion.html"],
+    ["admin", "☰", "Admin", "admin.html"]
+  ];
+  const navMarkup = links.map(([key, icon, label, href]) => `<a href="${href}" data-nav="${key}" ${PAGE === key ? 'aria-current="page"' : ""}><span aria-hidden="true">${icon}</span><span>${label}</span></a>`).join("");
+  const desktopNav = document.createElement("nav");
+  desktopNav.className = "desktop-sticky-nav";
+  desktopNav.setAttribute("aria-label", "Navegación fija");
+  desktopNav.innerHTML = navMarkup;
+  document.querySelector(".site-header")?.after(desktopNav);
+  const mobileNav = document.createElement("nav");
+  mobileNav.className = "mobile-bottom-nav";
+  mobileNav.setAttribute("aria-label", "Navegación móvil");
+  mobileNav.innerHTML = navMarkup;
+  document.body.appendChild(mobileNav);
+}
+
+function initBackToTop() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "back-to-top";
+  button.setAttribute("aria-label", "Volver arriba");
+  button.textContent = "↑";
+  button.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+  document.body.appendChild(button);
+  const update = () => button.classList.toggle("is-visible", window.scrollY > 500);
+  window.addEventListener("scroll", update, { passive: true });
+  update();
 }
 
 function updateWebVersionLabel() {
@@ -2651,6 +2885,8 @@ function initServiceWorkerUpdates() {
   });
 }
 
+initPersistentNavigation();
+initBackToTop();
 initPage();
 updateWebVersionLabel();
 initServiceWorkerUpdates();
