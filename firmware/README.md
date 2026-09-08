@@ -1,6 +1,8 @@
-# Firmware ESP32 · recuperación CO2 por software
+# Firmware ESP32
 
-Este repositorio todavía no contiene el sketch principal completo (`.ino`, `.cpp` o PlatformIO) que maneja WiFi, Firebase, relés, modos y sensores. Por eso se agregó un bloque de integración seguro y aislado en `co2_recovery_esp32.ino`, pensado para copiarse o incluirse en el firmware real sin cambiar constantes críticas existentes.
+El firmware final de despliegue es `BioSinergia_Portatil_WiFi_Fix_v2_4_TIMER.ino`. Se conserva fuera de este repositorio público porque contiene las credenciales de las tres redes Wi-Fi del módulo.
+
+`co2_recovery_esp32.ino` continúa como bloque aislado de referencia para una posible integración futura de recuperación CO2; no forma parte del firmware v2.4 de despliegue.
 
 ## Wi-Fi seguro y con failover
 
@@ -107,7 +109,7 @@ contraseña.
 - No se cambia `co2Offset`.
 - Las rutas terminan en `.json` exactamente una vez para evitar `.json.json`.
 
-# Contrato previo para sensor ambiente configurable
+# Sensor ambiente configurable
 
 La web también queda preparada para guardar y mostrar estos campos compatibles con el esquema actual:
 
@@ -117,4 +119,4 @@ La web también queda preparada para guardar y mostrar estos campos compatibles 
 - `devices/biosinergia_001/latest/sensorAmbientRawOk`: booleano opcional.
 - `devices/biosinergia_001/latest/sensorAmbientLastValidTs`: timestamp opcional de la última lectura ambiente válida.
 
-Cuando se agregue o actualice el firmware real, la integración segura del sensor ambiente debe hacerse sobre el pin DHT existente, manteniendo `FIREBASE_BASE_URL`, `DEVICE_ID`, relés y rutas actuales. Una implementación típica con la librería `DHT` consiste en crear dos instancias sobre el mismo pin existente (`DHT11` y `DHT22`), seleccionar la activa según `config.sensorAmbientType`, llamar `begin()` al cambiar el tipo y publicar en `latest` los campos anteriores sin enviar lecturas `NaN`.
+El firmware v2.4 implementa este contrato sobre el GPIO DHT existente: selecciona DHT11 o DHT22 según `config.sensorAmbientType`, reinicia únicamente la instancia DHT al cambiar de tipo y publica el tipo aplicado y su estado en `latest` sin enviar lecturas `NaN`.

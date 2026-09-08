@@ -14,6 +14,8 @@ Este repositorio contiene un dashboard web orientado a monitoreo ambiental y con
 - `docs/manifest.json`: configuración PWA básica.
 - `docs/README.md`: guía puntual de la carpeta de publicación.
 
+- `DEPLOY_V2_4.md`: checklist de carga y prueba en laboratorio.
+
 ## Publicar con GitHub Pages desde `/docs`
 
 1. Sube los cambios a la rama principal (por ejemplo `main`).

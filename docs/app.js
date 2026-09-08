@@ -923,19 +923,41 @@ function renderData(data) {
 function renderTimerRuntimeStatus(latest = {}) {
   if (!hasElement("timerRuntimeStatus")) return;
 
+  const timerConfig = (state.config || {}).timer || {};
+  const firmwareValue = String(latest.firmware || "").trim();
+  const firmwareLabel = firmwareValue || "sin identificar";
+  const isTimerFirmware = firmwareValue.includes("v2.4-timer") && latest.timerConfigLoaded !== undefined;
+
+  if (!isTimerFirmware) {
+    els.timerRuntimeStatus.textContent = `Firmware detectado: ${firmwareLabel} · Esperando firmware v2.4 con diagnóstico Timer.`;
+    return;
+  }
+
   const mode = getTimerMode(latest.mode);
+  const timerLoaded = latest.timerConfigLoaded === true;
+  const timerEnabled = latest.timerEnabled ?? timerConfig.enabled;
+  const timerMode = latest.timerMode ?? timerConfig.mode ?? "--";
+  const mutualExclusion = latest.timerMutualExclusion ?? timerConfig.mutualExclusion;
+  const baseDetails = [
+    `Firmware detectado: ${firmwareLabel}`,
+    `Timer cargado: ${timerLoaded ? "sí" : "no"}`,
+    `Timer enabled: ${timerEnabled === true ? "sí" : "no"}`,
+    `Timer mode: ${timerMode}`,
+    `Exclusión mutua: ${mutualExclusion === true ? "activada" : "no confirmada"}`
+  ];
+
   if (mode !== "timer") {
-    els.timerRuntimeStatus.textContent = `El ESP32 reporta modo ${modeLabel(mode)}. Activá Timer para iniciar los ciclos.`;
+    els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · ESP32 en modo ${modeLabel(mode)}; activá Timer para iniciar los ciclos.`;
     return;
   }
 
-  if (latest.timerConfigLoaded !== true) {
-    els.timerRuntimeStatus.textContent = "El ESP32 está en modo Timer, pero todavía no confirmó la carga de /config/timer.";
+  if (!timerLoaded) {
+    els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · El ESP32 todavía no confirmó la carga de /config/timer.`;
     return;
   }
 
-  if (latest.timerEnabled !== true) {
-    els.timerRuntimeStatus.textContent = "El ESP32 cargó la configuración, pero el timer está desactivado.";
+  if (timerEnabled !== true) {
+    els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · El timer está desactivado.`;
     return;
   }
 
@@ -958,16 +980,28 @@ function renderTimerRuntimeStatus(latest = {}) {
 
   const status = String(latest.timerStatus || "ready");
   const details = [];
-  if (latest.timerHumidifierActive === true) details.push(`humidificador: ${formatValue(latest.timerHumidifierOnRemainingSec)} s restantes`);
-  else if (latest.timerHumidifierPending === true) details.push("humidificador pendiente");
-  else if (latest.timerHumidifierNextStartInSec !== null && latest.timerHumidifierNextStartInSec !== undefined) details.push(`próximo humidificador: ${formatValue(latest.timerHumidifierNextStartInSec)} s`);
+  const activeEquipment = latest.timerVentilationActive === true
+    ? "ventilación"
+    : latest.timerHumidifierActive === true
+      ? "humidificador"
+      : "ninguno";
+  const requested = [];
+  const pending = [];
+  if (latest.timerHumidifierRequested === true) requested.push("humidificador");
+  if (latest.timerVentilationRequested === true) requested.push("ventilación");
+  if (latest.timerHumidifierPending === true) pending.push("humidificador");
+  if (latest.timerVentilationPending === true) pending.push("ventilación");
 
-  if (latest.timerVentilationActive === true) details.push(`ventilación: ${formatValue(latest.timerVentilationOnRemainingSec)} s restantes`);
-  else if (latest.timerVentilationPending === true) details.push("ventilación pendiente");
-  else if (latest.timerVentilationNextStartInSec !== null && latest.timerVentilationNextStartInSec !== undefined) details.push(`próxima ventilación: ${formatValue(latest.timerVentilationNextStartInSec)} s`);
+  details.push(`Equipo activo: ${activeEquipment}`);
+  details.push(`Solicitud: ${requested.length ? requested.join(" + ") : "ninguna"}`);
+  details.push(`Pendiente: ${pending.length ? pending.join(" + ") : "ninguno"}`);
 
-  const firmware = latest.firmware ? `Firmware ${latest.firmware}` : "Firmware sin identificar";
-  els.timerRuntimeStatus.textContent = `${firmware} · ${statusLabels[status] || status}${details.length ? ` · ${details.join(" · ")}` : ""}`;
+  if (latest.timerHumidifierActive === true) details.push(`Humidificador: ${formatValue(latest.timerHumidifierOnRemainingSec)} s restantes`);
+  if (latest.timerVentilationActive === true) details.push(`Ventilación: ${formatValue(latest.timerVentilationOnRemainingSec)} s restantes`);
+  if (latest.timerHumidifierNextStartInSec !== null && latest.timerHumidifierNextStartInSec !== undefined) details.push(`Próximo humidificador: ${formatValue(latest.timerHumidifierNextStartInSec)} s`);
+  if (latest.timerVentilationNextStartInSec !== null && latest.timerVentilationNextStartInSec !== undefined) details.push(`Próxima ventilación: ${formatValue(latest.timerVentilationNextStartInSec)} s`);
+
+  els.timerRuntimeStatus.textContent = `${baseDetails.join(" · ")} · ${statusLabels[status] || status} · ${details.join(" · ")}`;
 }
 
 function updateCompactStatusView() {
@@ -1836,7 +1870,7 @@ const timerDefaults = {
   fallbackIfSensorsInvalid: true,
   humidifier: {
     enabled: true,
-    defaultCycle: { onSec: 45, offMin: 12 },
+    defaultCycle: { onSec: 120, offMin: 40 },
     windows: [
       { name: "Horas de mayor calor", start: "11:00", end: "18:00", onSec: 45, offMin: 10 },
       { name: "Noche", start: "18:00", end: "11:00", onSec: 30, offMin: 20 }
@@ -1844,7 +1878,7 @@ const timerDefaults = {
   },
   ventilation: {
     enabled: true,
-    defaultCycle: { onSec: 60, offMin: 15 },
+    defaultCycle: { onSec: 60, offMin: 30 },
     windows: [
       { name: "Horas de mayor calor", start: "11:00", end: "18:00", onSec: 60, offMin: 15 },
       { name: "Noche", start: "18:00", end: "11:00", onSec: 45, offMin: 25 }
@@ -2009,17 +2043,17 @@ function applyTimerPreset(preset) {
 
 function useTimerTestValues() {
   applyTimerPreset({
-    humidifier: { enabled: true, onMin: "0,5", offMin: "1" },
-    ventilation: { enabled: false, onMin: "0,5", offMin: "1" },
+    humidifier: { enabled: true, onMin: "0,25", offMin: "1" },
+    ventilation: { enabled: true, onMin: "0,25", offMin: "1,5" },
     mutualExclusion: true,
-    delayMin: "0,5"
+    delayMin: "0,1"
   });
 }
 
 function useTimerRecommendedValues() {
   applyTimerPreset({
-    humidifier: { enabled: true, onMin: "0,75", offMin: "10" },
-    ventilation: { enabled: true, onMin: "1", offMin: "15" },
+    humidifier: { enabled: true, onMin: "2", offMin: "40" },
+    ventilation: { enabled: true, onMin: "1", offMin: "30" },
     mutualExclusion: true,
     delayMin: "0,5"
   });
@@ -2280,7 +2314,7 @@ function renderAutomaticDecision() {
     return;
   }
   if (mode === "timer") {
-    els.autoDecisionStatus.textContent = "Modo timer: la web guarda ciclos y franjas para firmware compatible.";
+    els.autoDecisionStatus.textContent = "Modo timer: el ESP32 ejecuta autónomamente los ciclos simples guardados en Firebase.";
     return;
   }
   const co2 = toNumberOrNull(latest.co2);
