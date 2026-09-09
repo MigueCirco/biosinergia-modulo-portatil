@@ -8,7 +8,60 @@ const DEVICE_ID = "biosinergia_001";
 // Si usas token, agrégalo aquí. Para pruebas abiertas puede quedar vacío.
 const FIREBASE_AUTH = "";
 
-const WEB_VERSION = "BioSinergia Web v1.8.0";
+const WEB_VERSION = "BioSinergia Web v1.8.1";
+let deferredPrompt = null;
+
+function isPwaInstalled() {
+  return window.matchMedia("(display-mode: standalone)").matches
+    || window.navigator.standalone === true;
+}
+
+function showPwaInstallSuccess(message = "Aplicación instalada") {
+  const card = document.getElementById("pwaInstallCard");
+  const button = document.getElementById("pwaInstallButton");
+  const status = document.getElementById("pwaInstallStatus");
+  const help = document.getElementById("pwaInstallHelp");
+  if (!card || !button || !status || !help) return;
+  button.hidden = true;
+  button.disabled = false;
+  help.hidden = true;
+  status.textContent = message;
+  card.dataset.installState = "installed";
+}
+
+function renderPwaInstallState(message = "") {
+  const card = document.getElementById("pwaInstallCard");
+  const button = document.getElementById("pwaInstallButton");
+  const status = document.getElementById("pwaInstallStatus");
+  const help = document.getElementById("pwaInstallHelp");
+  if (!card || !button || !status || !help) return;
+
+  if (isPwaInstalled()) {
+    deferredPrompt = null;
+    showPwaInstallSuccess(message || "Aplicación instalada");
+    return;
+  }
+
+  const canInstall = deferredPrompt !== null;
+  button.hidden = !canInstall;
+  button.disabled = false;
+  help.hidden = canInstall;
+  status.textContent = message || (canInstall
+    ? "BioSinergia está lista para instalarse en este dispositivo."
+    : "Chrome puede ofrecer la instalación desde su menú cuando la aplicación cumpla los requisitos.");
+  card.dataset.installState = canInstall ? "available" : "unavailable";
+}
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredPrompt = event;
+  renderPwaInstallState();
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredPrompt = null;
+  showPwaInstallSuccess("BioSinergia instalada");
+});
 
 const PAGE = document.body?.dataset?.page || "home";
 const noop = () => {};
@@ -2832,6 +2885,45 @@ function updateWebVersionLabel() {
   }
 }
 
+async function requestPwaInstall() {
+  if (!deferredPrompt) {
+    renderPwaInstallState();
+    return;
+  }
+
+  const installPrompt = deferredPrompt;
+  const button = document.getElementById("pwaInstallButton");
+  deferredPrompt = null;
+  if (button) button.disabled = true;
+
+  try {
+    await installPrompt.prompt();
+    const { outcome } = await installPrompt.userChoice;
+    if (outcome === "accepted") {
+      showPwaInstallSuccess("BioSinergia instalada");
+      return;
+    }
+    renderPwaInstallState("Instalación cancelada");
+  } catch (error) {
+    console.warn("No se pudo abrir el diálogo de instalación:", error);
+    renderPwaInstallState("No se pudo iniciar la instalación. Probá desde el menú de Chrome.");
+  }
+}
+
+function initPwaInstall() {
+  const button = document.getElementById("pwaInstallButton");
+  button?.addEventListener("click", requestPwaInstall);
+  renderPwaInstallState();
+
+  const standaloneQuery = window.matchMedia("(display-mode: standalone)");
+  const handleDisplayModeChange = () => renderPwaInstallState();
+  if (typeof standaloneQuery.addEventListener === "function") {
+    standaloneQuery.addEventListener("change", handleDisplayModeChange);
+  } else if (typeof standaloneQuery.addListener === "function") {
+    standaloneQuery.addListener(handleDisplayModeChange);
+  }
+}
+
 function showUpdateNotice(registration) {
   if (!registration?.waiting || document.getElementById("pwaUpdateNotice")) return;
 
@@ -2889,4 +2981,5 @@ initPersistentNavigation();
 initBackToTop();
 initPage();
 updateWebVersionLabel();
+initPwaInstall();
 initServiceWorkerUpdates();

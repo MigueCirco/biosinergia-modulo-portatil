@@ -1,4 +1,4 @@
-const APP_VERSION = "biosinergia-pwa-v1-8-0";
+const APP_VERSION = "biosinergia-pwa-v1-8-1";
 const CACHE_NAME = APP_VERSION;
 const STATIC_ASSETS = [
   "/biosinergia-modulo-portatil/",
@@ -9,11 +9,11 @@ const STATIC_ASSETS = [
   "/biosinergia-modulo-portatil/admin.html",
   "/biosinergia-modulo-portatil/style.css",
   "/biosinergia-modulo-portatil/app.js",
-  "/biosinergia-modulo-portatil/manifest.webmanifest",
-  "/biosinergia-modulo-portatil/icons/icon.svg",
-  "/biosinergia-modulo-portatil/icons/icon-192.png",
-  "/biosinergia-modulo-portatil/icons/icon-512.png",
-  "/biosinergia-modulo-portatil/icons/icon-maskable-512.png"
+  "/biosinergia-modulo-portatil/manifest.webmanifest?v=1.8.1",
+  "/biosinergia-modulo-portatil/icons/biosinergia-192-v2.png",
+  "/biosinergia-modulo-portatil/icons/biosinergia-512-v2.png",
+  "/biosinergia-modulo-portatil/icons/biosinergia-maskable-512-v2.png",
+  "/biosinergia-modulo-portatil/icons/biosinergia-favicon-v2.png"
 ];
 
 const NETWORK_FIRST_PATHS = new Set([
