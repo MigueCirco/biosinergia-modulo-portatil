@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#166534"><link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest?v=1.8.1"><title>Microalgas · BioSinergia</title>
+  <script defer src="microalgas.js"></script>
+</head>
+<body>
+<header class="site-header"><div class="brand-wrap"><img class="brand-logo" src="icons/biosinergia-192-v2.png" alt="" width="80" height="80"><div><h1>BioSinergia</h1><h2>Microalgas</h2></div></div>
+<nav class="site-nav" aria-label="Módulos"><a href="index.html">Portátil original</a><a aria-current="page" href="microalgas.html">Microalgas</a></nav></header>
+<main class="container">
+<section class="card section-block"><h3>Estado del módulo</h3>
+<p id="fresh" role="status">Consultando la última lectura…</p><div class="mode-grid" id="measurements"></div></section>
+<form id="program"><fieldset id="editor" disabled style="border:0;padding:0;margin:0">
+<section class="card section-block"><h3>Relés</h3><p class="muted">Cada ciclo empieza encendido al aplicar su programación y alterna ambas duraciones. Se aceptan fracciones de minuto, como 0,5.</p><div class="mode-grid" id="relays"></div></section>
+<section class="card section-block"><h3>Iluminación del estante</h3><p class="muted">Hora de Tucumán. Podés usar este horario con cualquiera de los relés desde hoy.</p>
+<div class="mode-grid">
+<label>Hora de encendido<input id="start" type="time" required></label><label>Hora de apagado<input id="end" type="time" required></label>
+<label><input type="checkbox" id="optical"> Leer OPT101 conectado</label><label><input type="checkbox" id="pwm"> Habilitar módulo PWM instalado</label>
+<label>Brillo máximo (%)<input id="peak" type="number" min="1" max="100" required></label>
+<label>Subida (minutos)<input id="rise" type="number" min="0" max="1439" required></label>
+<label>Bajada (minutos)<input id="fall" type="number" min="0" max="1439" required></label></div></section>
+<section class="card section-block"><h3>Aplicar al módulo</h3>
+<label>Clave de control del kit<input id="key" type="password" autocomplete="off" spellcheck="false" required></label>
+<p class="muted">La clave se usa en este navegador para firmar el programa. Las órdenes se aplican cuando el ESP32 recibe la nueva revisión.</p>
+<button id="save" class="btn btn-on">Guardar programa</button></section></fieldset>
+<p id="notice" role="status" aria-live="polite"></p><button id="reload" type="button" class="btn btn-secondary">Volver a leer configuración</button></form>
+<section class="card section-block"><h3>Últimas mediciones</h3><p class="muted">Una muestra por minuto mientras el equipo tiene conexión.</p><div style="overflow-x:auto"><table><thead><tr><th>Hora</th><th>Relé 1</th><th>Relé 2</th><th>PWM (%)</th><th>OPT101 (mV)</th><th>°C</th><th>HR (%)</th></tr></thead><tbody id="history"></tbody></table></div></section>
+</main></body></html>

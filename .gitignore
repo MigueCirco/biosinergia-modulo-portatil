@@ -9,3 +9,4 @@ firmware/include/secrets.h
 # Firebase CLI local
 .firebase/
 firebase-debug.log
+/firmware/BioSinergia_Microalgas/secrets.h
