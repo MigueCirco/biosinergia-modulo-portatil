@@ -5,13 +5,69 @@ const get = id => document.getElementById(id);
 const freshRelay = () => ({mode:"off",on:60,off:60,anchor:0});
 const defaults = () => ({schema:1,device:"microalgas_001",revision:0,optical:false,pwm:false,
   start:480,end:1200,rise:0,fall:0,peak:60,relays:[freshRelay(),freshRelay()]});
-let saved, envelope, tag, busy = false, latest;
+let saved, envelope, tag, busy = false, latest, lastReadFailed = false, pendingRevision;
 const labels = {off:"Apagado",cycle:"Ciclo repetitivo",light:"Horario de iluminación",mirror:"Copiar el otro relé"};
 const timeValue = n => String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
 const minutes = id => {const [h,m] = get(id).value.split(":").map(Number); return h*60+m;};
 const num = n => typeof n === "number" && Number.isFinite(n) ? n.toLocaleString("es-AR",{maximumFractionDigits:1}) : "—";
 const state = v => v === true ? "ON" : v === false ? "OFF" : "—";
 const timeLabel = seconds => new Date(seconds*1000).toLocaleString("es-AR",{timeZone:"America/Argentina/Tucuman"});
+
+function relayWindow(program, index, now) {
+  const relay = program.relays[index];
+  const source = relay.mode === "mirror" ? program.relays[1-index] : relay;
+  const name = relay.mode === "mirror" ? "Sigue al relé "+(2-index) : labels[relay.mode];
+  if (source.mode === "off") return {name, on:false};
+  if (source.mode === "cycle" && Number.isInteger(source.anchor) &&
+      source.on > 0 && source.off > 0) {
+    if (now < source.anchor) return {name, on:false, remaining:source.anchor-now};
+    const elapsed = (now-source.anchor) % (source.on+source.off);
+    const on = elapsed < source.on;
+    return {name, on, remaining:(on ? source.on : source.on+source.off)-elapsed};
+  }
+  if (source.mode === "light") {
+    const localSeconds = (now-10800) % 86400;
+    const start = program.start*60, end = program.end*60;
+    const duration = (end-start+86400)%86400;
+    const elapsed = (localSeconds-start+86400)%86400;
+    const on = elapsed < duration;
+    return {name, on, remaining:(on ? duration : 86400)-elapsed};
+  }
+  return {name};
+}
+
+function renderRelayDiagnostics() {
+  const now = Math.floor(Date.now()/1000);
+  const age = latest ? now-latest.utc : Infinity;
+  const isFresh = !lastReadFailed && age >= 0 && age < 30;
+  const confirmed = saved?.revision > 0 && saved.revision === latest?.revision;
+  const confirmedPending = pendingRevision !== undefined && latest?.revision === pendingRevision;
+  if (isFresh && confirmedPending) {
+    get("notice").textContent = "Guardado y confirmado por el ESP32 · revisión "+pendingRevision;
+    pendingRevision = undefined;
+  }
+
+  for (const i of [0,1]) {
+    const observed = latest?.["relay"+(i+1)];
+    const prefix = isFresh ? "Última orden del ESP32" : "Última orden registrada";
+    const report = typeof observed === "boolean" ? prefix+" · "+state(observed) : "Sin lectura del ESP32";
+    get("relayReported"+i).textContent = report;
+    const detail = get("relayNext"+i);
+    if (!isFresh || !confirmed) {
+      detail.textContent = isFresh ? "Esperando la revisión guardada" : "Próximo cambio disponible con lectura reciente";
+      continue;
+    }
+    const phase = relayWindow(saved,i,now);
+    if (!Number.isFinite(phase.remaining)) {
+      detail.textContent = phase.name || "Programa en espera";
+      continue;
+    }
+    const seconds = phase.remaining;
+    const minutes = Math.floor(seconds/60);
+    const remaining = minutes ? minutes+" min "+String(seconds%60).padStart(2,"0")+" s" : seconds+" s";
+    detail.textContent = phase.name+" · Fase prevista "+state(phase.on)+" · Próximo cambio estimado en "+remaining;
+  }
+}
 
 function relayEditor(i) {
   const box = document.createElement("div");
@@ -47,12 +103,12 @@ async function loadProgram() {
   try {
     const {data,etag}=await getJson(configUrl,{headers:{"X-Firebase-ETag":"true"}});
     if (!etag) throw Error("No se recibió la versión de Firebase.");
-    saved = data ? JSON.parse(data.payload) : defaults();
-    if (saved.schema!==1 || saved.device!=="microalgas_001" || saved.relays?.length!==2) throw Error("Formato de programa desconocido.");
-    showProgram(saved); tag=etag; envelope=data;
+    const program = data ? JSON.parse(data.payload) : defaults();
+    if (program.schema!==1 || program.device!=="microalgas_001" || program.relays?.length!==2) throw Error("Formato de programa desconocido.");
+    showProgram(program); saved=program; tag=etag; envelope=data;
     get("editor").disabled=false; get("notice").textContent="Programa cargado · revisión "+saved.revision;
   } catch(e) {get("notice").textContent=e.message;}
-  finally {get("reload").disabled=false;}
+  finally {get("reload").disabled=false; renderRelayDiagnostics();}
 }
 function seconds(id) {
   const raw=get(id).value.trim().replace(",",".");
@@ -98,8 +154,8 @@ async function saveProgram(event) {
     const p=collect(),payload=JSON.stringify(p);
     const body={payload,sig:await signature(payload,key)};
     await getJson(configUrl,{method:"PUT",headers:{"Content-Type":"application/json","if-match":tag},body:JSON.stringify(body)});
-    busy=false; await loadProgram();
-    get("notice").textContent="Guardado en Firebase · esperando confirmación de la revisión "+p.revision;
+    pendingRevision=p.revision; busy=false; await loadProgram();
+    if (pendingRevision === p.revision) get("notice").textContent="Guardado en Firebase · esperando confirmación de la revisión "+p.revision;
     refreshLatest();
   } catch(e){get("notice").textContent=e.message;}
   finally {busy=false;get("save").disabled=false;get("reload").disabled=false;}
@@ -107,16 +163,18 @@ async function saveProgram(event) {
 async function refreshLatest() {
   try {
     latest=(await getJson(root+"/latest.json")).data;
-    if (!latest) {get("fresh").textContent="Esperando la primera lectura del ESP32.";return;}
+    lastReadFailed=false;
+    if (!latest) {get("fresh").textContent="Esperando la primera lectura del ESP32.";get("measurements").replaceChildren();return;}
     const age=Date.now()/1000-latest.utc;
     const status=age>=0 && age<30 ? "En línea" : "Último dato recibido";
     const ack=saved && latest.revision===saved.revision ? "programa confirmado" : "revisión aplicada "+latest.revision;
     get("fresh").textContent=status+" · "+timeLabel(latest.utc)+" · "+ack;
     const rows=[["Temperatura",num(latest.temperatureC)+" °C"],["Humedad",num(latest.humidityPct)+" %"],
-      ["Luz",num(latest.lightMv)+" mV · "+latest.lightQuality],["Relé 1",state(latest.relay1)],["Relé 2",state(latest.relay2)],
+      ["Luz",num(latest.lightMv)+" mV · "+latest.lightQuality],
       ["PWM",latest.pwmReady ? num(latest.pwmPct)+" %" : "Inactivo"],["Reloj",latest.clock]];
     get("measurements").replaceChildren(...rows.map(([label,value])=>{const p=document.createElement("p");p.textContent=label+" · "+value;return p;}));
-  } catch(e){get("fresh").textContent="Sin actualización · "+e.message;}
+  } catch(e){lastReadFailed=true;get("fresh").textContent="Sin actualización · "+e.message;}
+  finally {renderRelayDiagnostics();}
 }
 async function refreshHistory() {
   try {
@@ -130,5 +188,5 @@ async function refreshHistory() {
 for (const i of [0,1]) relayEditor(i);
 get("program").addEventListener("change",enableFields); get("program").addEventListener("submit",saveProgram);
 get("reload").addEventListener("click",loadProgram);
-loadProgram(); refreshLatest(); refreshHistory(); setInterval(refreshLatest,5000); setInterval(refreshHistory,60000);
+loadProgram(); refreshLatest(); refreshHistory(); setInterval(refreshLatest,5000); setInterval(refreshHistory,60000); setInterval(renderRelayDiagnostics,1000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./service-worker.js").catch(()=>{});

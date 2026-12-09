@@ -1,4 +1,4 @@
-const APP_VERSION = "biosinergia-pwa-v1-8-2";
+const APP_VERSION = "biosinergia-pwa-v1-8-3";
 const CACHE_NAME = APP_VERSION;
 const STATIC_ASSETS = [
   "/biosinergia-modulo-portatil/",

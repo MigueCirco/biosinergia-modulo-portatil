@@ -11,9 +11,13 @@
 <nav class="site-nav" aria-label="Módulos"><a href="index.html">Portátil original</a><a aria-current="page" href="microalgas.html">Microalgas</a></nav></header>
 <main class="container">
 <section class="card section-block"><h3>Estado del módulo</h3>
-<p id="fresh" role="status">Consultando la última lectura…</p><div class="mode-grid" id="measurements"></div></section>
+<p id="fresh" role="status">Consultando la última lectura…</p><div class="mode-grid" id="measurements"></div>
+<div class="module-status-grid">
+  <div class="module-status-item"><span>Relé 1 · GPIO 26</span><strong id="relayReported0">Sin lectura del ESP32</strong><small id="relayNext0"></small></div>
+  <div class="module-status-item"><span>Relé 2 · GPIO 27</span><strong id="relayReported1">Sin lectura del ESP32</strong><small id="relayNext1"></small></div>
+</div></section>
 <form id="program"><fieldset id="editor" disabled style="border:0;padding:0;margin:0">
-<section class="card section-block"><h3>Relés</h3><p class="muted">Cada ciclo empieza encendido al aplicar su programación y alterna ambas duraciones. Se aceptan fracciones de minuto, como 0,5.</p><div class="mode-grid" id="relays"></div></section>
+<section class="card section-block"><h3>Relés</h3><p class="muted">Cada ciclo alterna ambas duraciones desde la hora en que se guardó. Se aceptan fracciones de minuto, como 0,5.</p><div class="mode-grid" id="relays"></div></section>
 <section class="card section-block"><h3>Iluminación del estante</h3><p class="muted">Hora de Tucumán. Podés usar este horario con cualquiera de los relés desde hoy.</p>
 <div class="mode-grid">
 <label>Hora de encendido<input id="start" type="time" required></label><label>Hora de apagado<input id="end" type="time" required></label>
