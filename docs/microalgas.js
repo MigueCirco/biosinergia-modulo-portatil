@@ -6,6 +6,7 @@ const freshRelay = () => ({mode:"off",on:60,off:60,anchor:0});
 const defaults = () => ({schema:1,device:"microalgas_001",revision:0,optical:false,pwm:false,
   start:480,end:1200,rise:0,fall:0,peak:60,relays:[freshRelay(),freshRelay()]});
 let saved, envelope, tag, busy = false, latest, lastReadFailed = false, pendingRevision;
+const benchRows = [];
 const labels = {off:"Apagado",cycle:"Ciclo repetitivo",light:"Horario de iluminación",mirror:"Copiar el otro relé"};
 const timeValue = n => String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
 const minutes = id => {const [h,m] = get(id).value.split(":").map(Number); return h*60+m;};
@@ -82,6 +83,7 @@ function enableFields() {
   for (const k of ["peak","rise","fall"]) get(k).disabled = !get("pwm").checked;
 }
 function showProgram(p) {
+  get("gateRelay").value=String(p.gateRelay || 0);
   get("start").value=timeValue(p.start); get("end").value=timeValue(p.end);
   for (const k of ["peak","rise","fall"]) get(k).value=p[k];
   for (const k of ["optical","pwm"]) get(k).checked=p[k];
@@ -104,7 +106,7 @@ async function loadProgram() {
     const {data,etag}=await getJson(configUrl,{headers:{"X-Firebase-ETag":"true"}});
     if (!etag) throw Error("No se recibió la versión de Firebase.");
     const program = data ? JSON.parse(data.payload) : defaults();
-    if (program.schema!==1 || program.device!=="microalgas_001" || program.relays?.length!==2) throw Error("Formato de programa desconocido.");
+    if (![1,2].includes(program.schema) || program.device!=="microalgas_001" || program.relays?.length!==2) throw Error("Formato de programa desconocido.");
     showProgram(program); saved=program; tag=etag; envelope=data;
     get("editor").disabled=false; get("notice").textContent="Programa cargado · revisión "+saved.revision;
   } catch(e) {get("notice").textContent=e.message;}
@@ -122,6 +124,13 @@ function collect() {
   p.revision=Math.max(now,p.revision+1);
   p.start=minutes("start"); p.end=minutes("end"); p.pwm=get("pwm").checked; p.optical=get("optical").checked;
   for(const k of ["peak","rise","fall"]) p[k]=Number(get(k).value);
+  const gate = Number(get("gateRelay").value);
+  if (gate) {
+    if (latest?.firmwareSchema !== 2) throw Error("Cargá el firmware nuevo y esperá su primera lectura para asignar el corte.");
+    p.schema=2; p.gateRelay=gate;
+  } else {
+    p.schema=1; delete p.gateRelay;
+  }
   const span=(p.end+1440-p.start)%1440;
   if (!span || (p.pwm && p.rise+p.fall>span)) throw Error("Usá horas distintas y rampas que entren en el período de luz.");
   if (!p.pwm && p.rise+p.fall>span) {p.rise=0;p.fall=0;}
@@ -171,11 +180,45 @@ async function refreshLatest() {
     get("fresh").textContent=status+" · "+timeLabel(latest.utc)+" · "+ack;
     const rows=[["Temperatura",num(latest.temperatureC)+" °C"],["Humedad",num(latest.humidityPct)+" %"],
       ["Luz",num(latest.lightMv)+" mV · "+latest.lightQuality],
-      ["PWM",latest.pwmReady ? num(latest.pwmPct)+" %" : "Inactivo"],["Reloj",latest.clock]];
+      ["PWM",latest.pwmReady ? num(latest.pwmPct)+" %" : "Inactivo"],["Reloj",latest.clock],
+      ["Corte del panel",saved?.gateRelay && latest.revision===saved.revision ? "Relé "+saved.gateRelay : "Sin asignación confirmada"]];
     get("measurements").replaceChildren(...rows.map(([label,value])=>{const p=document.createElement("p");p.textContent=label+" · "+value;return p;}));
   } catch(e){lastReadFailed=true;get("fresh").textContent="Sin actualización · "+e.message;}
   finally {renderRelayDiagnostics();}
 }
+function captureBench() {
+  const age = latest ? Math.floor(Date.now()/1000)-latest.utc : Infinity;
+  const lux = get("benchLux");
+  const status = get("benchStatus");
+  if (lastReadFailed || age < 0 || age >= 30 || !saved?.revision || latest?.revision !== saved.revision) {
+    status.textContent = "Esperá una lectura reciente con el programa confirmado.";
+    return;
+  }
+  if (!lux.validity.valid) {
+    lux.reportValidity();
+    return;
+  }
+  benchRows.push([new Date(latest.utc*1000).toISOString(),latest.revision,saved.gateRelay ?? "",
+    state(latest.relay1),state(latest.relay2),latest.pwmReady ? latest.pwmPct : "",latest.lightMv,
+    latest.lightQuality,lux.value,latest.temperatureC,latest.humidityPct]);
+  lux.value = "";
+  status.textContent = benchRows.length+" lecturas capturadas";
+  get("exportBench").disabled = false;
+}
+
+function exportBench() {
+  const headings = ["fecha_utc","revision","rele_corte","rele_1","rele_2","pwm_pct",
+    "opt101_mv","estado_opt101","lux_manual","temperatura_c","humedad_pct"];
+  const csv = [headings,...benchRows].map(row => row.map(value => {
+    const clean = String(value ?? "").replace(/^[=+@]|^-(?![0-9])/,"'$&");
+    return '"'+clean.replaceAll('"','""')+'"';
+  }).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF",csv],{type:"text/csv;charset=utf-8"}));
+  const link = document.createElement("a");
+  link.href = url; link.download = "BioSinergia_prueba_luz.csv"; link.click();
+  setTimeout(() => URL.revokeObjectURL(url),1000);
+}
+
 async function refreshHistory() {
   try {
     const {data}=await getJson(root+"/history.json?orderBy=%22%24key%22&limitToLast=15");
@@ -188,5 +231,7 @@ async function refreshHistory() {
 for (const i of [0,1]) relayEditor(i);
 get("program").addEventListener("change",enableFields); get("program").addEventListener("submit",saveProgram);
 get("reload").addEventListener("click",loadProgram);
+get("captureBench").addEventListener("click",captureBench);
+get("exportBench").addEventListener("click",exportBench);
 loadProgram(); refreshLatest(); refreshHistory(); setInterval(refreshLatest,5000); setInterval(refreshHistory,60000); setInterval(renderRelayDiagnostics,1000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./service-worker.js").catch(()=>{});

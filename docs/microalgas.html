@@ -22,6 +22,8 @@
 <div class="mode-grid">
 <label>Hora de encendido<input id="start" type="time" required></label><label>Hora de apagado<input id="end" type="time" required></label>
 <label><input type="checkbox" id="optical"> Leer OPT101 conectado</label><label><input type="checkbox" id="pwm"> Habilitar módulo PWM instalado</label>
+<label>Relé de corte del panel<select id="gateRelay">
+<option value="0">PWM independiente</option><option value="1">Relé 1 · GPIO 26</option><option value="2">Relé 2 · GPIO 27</option></select></label>
 <label>Brillo máximo (%)<input id="peak" type="number" min="1" max="100" required></label>
 <label>Subida (minutos)<input id="rise" type="number" min="0" max="1439" required></label>
 <label>Bajada (minutos)<input id="fall" type="number" min="0" max="1439" required></label></div></section>
@@ -30,5 +32,11 @@
 <p class="muted">La clave se usa en este navegador para firmar el programa. Las órdenes se aplican cuando el ESP32 recibe la nueva revisión.</p>
 <button id="save" class="btn btn-on">Guardar programa</button></section></fieldset>
 <p id="notice" role="status" aria-live="polite"></p><button id="reload" type="button" class="btn btn-secondary">Volver a leer configuración</button></form>
+<section class="card section-block"><h3>Prueba de luz en banco</h3>
+<p class="muted">Capturá una lectura estable con el panel apagado y otra en cada escalón. El luxómetro es opcional. Descargá el CSV antes de cerrar la página.</p>
+<div class="mode-grid"><label>Lux medidos en el frasco<input type="number" id="benchLux" min="0" step="any" inputmode="decimal"></label></div>
+<button type="button" id="captureBench" class="btn btn-secondary">Capturar lectura</button>
+<button type="button" id="exportBench" class="btn btn-secondary" disabled>Descargar CSV</button>
+<p id="benchStatus" role="status">0 lecturas</p></section>
 <section class="card section-block"><h3>Últimas mediciones</h3><p class="muted">Una muestra por minuto mientras el equipo tiene conexión.</p><div style="overflow-x:auto"><table><thead><tr><th>Hora</th><th>Relé 1</th><th>Relé 2</th><th>PWM (%)</th><th>OPT101 (mV)</th><th>°C</th><th>HR (%)</th></tr></thead><tbody id="history"></tbody></table></div></section>
 </main></body></html>
