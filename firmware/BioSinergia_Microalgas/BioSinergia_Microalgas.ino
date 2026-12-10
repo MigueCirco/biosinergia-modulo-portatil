@@ -33,7 +33,7 @@ const char *clockSource = "pendiente";
 struct Sample {
   uint32_t revision, uptime;
   float temp, humidity, mv, duty;
-  bool r1, r2, pwmReady;
+  bool r1, r2, opt, pwmReady;
   const char *quality, *clock;
   int64_t epoch;
 };
@@ -59,53 +59,19 @@ bool applyEnvelope(const char *text, bool fromFlash) {
   return true;
 }
 
-void setPwmLow() {
-  if (pwmReady && ledcWrite(PWM_PIN,0)) return;
-  if (pwmReady) ledcDetach(PWM_PIN);
-  pwmReady = false;
-  pinMode(PWM_PIN,OUTPUT);
-  digitalWrite(PWM_PIN,LOW);
-}
-
 void drive(time_t now) {
-  static int previousGate = -1;
-  static unsigned long gateStarted = 0;
-  constexpr unsigned long settleMs = 250;
   Output desired = evaluate(active, now);
-  const int gate = active.gateRelay;
-  if (!active.pwm || gate != previousGate || (gate >= 0 && !desired.relays[gate])) {
-    setPwmLow();
-  }
-  if (pwmReady && !active.pwm) {
-    ledcDetach(PWM_PIN);
-    pwmReady = false;
-    setPwmLow();
-  }
-  if (active.pwm && !pwmReady) {
-    pwmReady = ledcAttach(PWM_PIN, PWM_HZ, 10);
-    setPwmLow();
-  }
-  if (gate >= 0) {
-    if (active.pwm && !pwmReady) desired.relays[gate] = false;
-    if (desired.relays[gate] && (gate != previousGate || !applied.relays[gate])) gateStarted = millis();
-    if (!desired.relays[gate] || millis()-gateStarted < settleMs) desired.pwm = 0;
-  }
   for (int i=0; i<2; ++i) {
     if (desired.relays[i] != applied.relays[i]) digitalWrite(RELAY_PINS[i], desired.relays[i] ? LOW : HIGH);
   }
-  const long duty = lroundf(desired.pwm*1023/100);
-  if (pwmReady && !ledcWrite(PWM_PIN,duty)) {
-    ledcDetach(PWM_PIN);
-    pwmReady = false;
-    setPwmLow();
-    if (gate >= 0 && active.pwm) {
-      digitalWrite(RELAY_PINS[gate],HIGH);
-      desired.relays[gate] = false;
+  if (active.pwm && !pwmReady) pwmReady = ledcAttach(PWM_PIN, PWM_HZ, 10);
+  if (pwmReady) {
+    if (!ledcWrite(PWM_PIN, lroundf(desired.pwm*1023/100))) desired.pwm = 0;
+    if (!active.pwm) {
+      ledcDetach(PWM_PIN); pinMode(PWM_PIN, OUTPUT); digitalWrite(PWM_PIN, LOW); pwmReady = false;
     }
-  }
-  desired.pwm = pwmReady ? duty*100.0f/1023 : 0;
+  } else desired.pwm = 0;
   applied = desired;
-  previousGate = gate;
 }
 
 void readSensors() {
@@ -159,7 +125,7 @@ void networkTask(void *) {
         j["revision"] = s.revision; j["utc"] = s.epoch; j["uptime"] = s.uptime;
         j["temperatureC"] = s.temp; j["humidityPct"] = s.humidity; j["lightMv"] = s.mv;
         j["lightQuality"] = s.quality; j["relay1"] = s.r1; j["relay2"] = s.r2;
-        j["firmwareSchema"] = 2; j["pwmPct"] = s.duty; j["pwmReady"] = s.pwmReady; j["clock"] = s.clock;
+        j["pwmPct"] = s.duty; j["pwmReady"] = s.pwmReady; j["clock"] = s.clock;
         String body; serializeJson(j, body);
         request("PUT","latest",body,code);
         if (code != 200) Serial.printf("[Firebase] latest HTTP %d\n",code);
@@ -212,7 +178,7 @@ void loop() {
   if (millis()-lastSample >= 3000) {
     lastSample = millis(); readSensors();
     Sample s = {active.revision,millis()/1000,tempC,humidity,lightMv,applied.pwm,
-                applied.relays[0],applied.relays[1],pwmReady,quality,clockSource,now};
+                applied.relays[0],applied.relays[1],active.optical,pwmReady,quality,clockSource,now};
     if (samples) xQueueOverwrite(samples,&s);
     Serial.printf("rev=%lu T=%.1f HR=%.1f OPT=%.1f mV (%s) R1=%d R2=%d PWM=%.1f reloj=%s\n",
       (unsigned long)s.revision,tempC,humidity,lightMv,quality,s.r1,s.r2,s.duty,clockSource);

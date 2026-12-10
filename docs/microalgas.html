@@ -17,13 +17,11 @@
   <div class="module-status-item"><span>Relé 2 · GPIO 27</span><strong id="relayReported1">Sin lectura del ESP32</strong><small id="relayNext1"></small></div>
 </div></section>
 <form id="program"><fieldset id="editor" disabled style="border:0;padding:0;margin:0">
-<section class="card section-block"><h3>Relés</h3><p class="muted">Cada ciclo alterna ambas duraciones desde la hora en que se guardó. Se aceptan fracciones de minuto, como 0,5.</p><div class="mode-grid" id="relays"></div></section>
-<section class="card section-block"><h3>Iluminación del estante</h3><p class="muted">Hora de Tucumán. Podés usar este horario con cualquiera de los relés desde hoy.</p>
+<section class="card section-block"><h3>Relés · encendido y apagado</h3><p class="muted">Cada salida conmuta su carga. Cada ciclo alterna ambas duraciones desde la hora en que se guardó. Se aceptan fracciones de minuto, como 0,5.</p><div class="mode-grid" id="relays"></div></section>
+<section class="card section-block"><h3>Horario de luz y PWM</h3><p class="muted">Hora de Tucumán. Cada relé puede usar este horario. El PWM funciona en una salida independiente y se habilita al instalar un driver compatible.</p>
 <div class="mode-grid">
 <label>Hora de encendido<input id="start" type="time" required></label><label>Hora de apagado<input id="end" type="time" required></label>
 <label><input type="checkbox" id="optical"> Leer OPT101 conectado</label><label><input type="checkbox" id="pwm"> Habilitar módulo PWM instalado</label>
-<label>Relé de corte del panel<select id="gateRelay">
-<option value="0">PWM independiente</option><option value="1">Relé 1 · GPIO 26</option><option value="2">Relé 2 · GPIO 27</option></select></label>
 <label>Brillo máximo (%)<input id="peak" type="number" min="1" max="100" required></label>
 <label>Subida (minutos)<input id="rise" type="number" min="0" max="1439" required></label>
 <label>Bajada (minutos)<input id="fall" type="number" min="0" max="1439" required></label></div></section>
@@ -33,7 +31,7 @@
 <button id="save" class="btn btn-on">Guardar programa</button></section></fieldset>
 <p id="notice" role="status" aria-live="polite"></p><button id="reload" type="button" class="btn btn-secondary">Volver a leer configuración</button></form>
 <section class="card section-block"><h3>Prueba de luz en banco</h3>
-<p class="muted">Capturá una lectura estable con el panel apagado y otra en cada escalón. El luxómetro es opcional. Descargá el CSV antes de cerrar la página.</p>
+<p class="muted">Con la lámpara de prueba, capturá una lectura estable apagada y otra encendida. Si probás un driver PWM más adelante, capturá cada nivel. El luxómetro es opcional. Descargá el CSV antes de cerrar la página.</p>
 <div class="mode-grid"><label>Lux medidos en el frasco<input type="number" id="benchLux" min="0" step="any" inputmode="decimal"></label></div>
 <button type="button" id="captureBench" class="btn btn-secondary">Capturar lectura</button>
 <button type="button" id="exportBench" class="btn btn-secondary" disabled>Descargar CSV</button>

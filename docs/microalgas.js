@@ -83,7 +83,6 @@ function enableFields() {
   for (const k of ["peak","rise","fall"]) get(k).disabled = !get("pwm").checked;
 }
 function showProgram(p) {
-  get("gateRelay").value=String(p.gateRelay || 0);
   get("start").value=timeValue(p.start); get("end").value=timeValue(p.end);
   for (const k of ["peak","rise","fall"]) get(k).value=p[k];
   for (const k of ["optical","pwm"]) get(k).checked=p[k];
@@ -124,13 +123,7 @@ function collect() {
   p.revision=Math.max(now,p.revision+1);
   p.start=minutes("start"); p.end=minutes("end"); p.pwm=get("pwm").checked; p.optical=get("optical").checked;
   for(const k of ["peak","rise","fall"]) p[k]=Number(get(k).value);
-  const gate = Number(get("gateRelay").value);
-  if (gate) {
-    if (latest?.firmwareSchema !== 2) throw Error("Cargá el firmware nuevo y esperá su primera lectura para asignar el corte.");
-    p.schema=2; p.gateRelay=gate;
-  } else {
-    p.schema=1; delete p.gateRelay;
-  }
+  p.schema=1; delete p.gateRelay;
   const span=(p.end+1440-p.start)%1440;
   if (!span || (p.pwm && p.rise+p.fall>span)) throw Error("Usá horas distintas y rampas que entren en el período de luz.");
   if (!p.pwm && p.rise+p.fall>span) {p.rise=0;p.fall=0;}
@@ -180,8 +173,7 @@ async function refreshLatest() {
     get("fresh").textContent=status+" · "+timeLabel(latest.utc)+" · "+ack;
     const rows=[["Temperatura",num(latest.temperatureC)+" °C"],["Humedad",num(latest.humidityPct)+" %"],
       ["Luz",num(latest.lightMv)+" mV · "+latest.lightQuality],
-      ["PWM",latest.pwmReady ? num(latest.pwmPct)+" %" : "Inactivo"],["Reloj",latest.clock],
-      ["Corte del panel",saved?.gateRelay && latest.revision===saved.revision ? "Relé "+saved.gateRelay : "Sin asignación confirmada"]];
+      ["PWM",latest.pwmReady ? num(latest.pwmPct)+" %" : "Inactivo"],["Reloj",latest.clock]];
     get("measurements").replaceChildren(...rows.map(([label,value])=>{const p=document.createElement("p");p.textContent=label+" · "+value;return p;}));
   } catch(e){lastReadFailed=true;get("fresh").textContent="Sin actualización · "+e.message;}
   finally {renderRelayDiagnostics();}
@@ -198,7 +190,7 @@ function captureBench() {
     lux.reportValidity();
     return;
   }
-  benchRows.push([new Date(latest.utc*1000).toISOString(),latest.revision,saved.gateRelay ?? "",
+  benchRows.push([new Date(latest.utc*1000).toISOString(),latest.revision,
     state(latest.relay1),state(latest.relay2),latest.pwmReady ? latest.pwmPct : "",latest.lightMv,
     latest.lightQuality,lux.value,latest.temperatureC,latest.humidityPct]);
   lux.value = "";
@@ -207,7 +199,7 @@ function captureBench() {
 }
 
 function exportBench() {
-  const headings = ["fecha_utc","revision","rele_corte","rele_1","rele_2","pwm_pct",
+  const headings = ["fecha_utc","revision","rele_1","rele_2","pwm_pct",
     "opt101_mv","estado_opt101","lux_manual","temperatura_c","humedad_pct"];
   const csv = [headings,...benchRows].map(row => row.map(value => {
     const clean = String(value ?? "").replace(/^[=+@]|^-(?![0-9])/,"'$&");

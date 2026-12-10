@@ -14,7 +14,6 @@ struct Program {
   RelayPlan relays[2];
   unsigned start = 480, end = 1200, rise = 0, fall = 0, peak = 60;
   bool pwm = false, optical = false;
-  int gateRelay = -1;
 };
 
 inline bool integerIn(JsonVariantConst value, uint32_t low, uint32_t high) {
@@ -24,14 +23,12 @@ inline bool integerIn(JsonVariantConst value, uint32_t low, uint32_t high) {
 inline bool decodeProgram(const String &payload, Program &p) {
   DynamicJsonDocument j(2048);
   if (deserializeJson(j, payload) || j["device"] != "microalgas_001" ||
-      !integerIn(j["schema"], 1, 2) || !integerIn(j["revision"], 1, 2147483647) ||
+      j["schema"] != 1 || !integerIn(j["revision"], 1, 2147483647) ||
       !j["optical"].is<bool>() || !j["pwm"].is<bool>() ||
       !integerIn(j["start"], 0, 1439) || !integerIn(j["end"], 0, 1439) ||
       !integerIn(j["rise"], 0, 1439) || !integerIn(j["fall"], 0, 1439) ||
       !integerIn(j["peak"], 1, 100) || !j["relays"].is<JsonArray>() ||
       j["relays"].size() != 2) return false;
-  if (j["schema"] == 2 && !integerIn(j["gateRelay"], 1, 2)) return false;
-  p.gateRelay = j["schema"] == 2 ? j["gateRelay"].as<int>()-1 : -1;
   p.revision = j["revision"];
   p.optical = j["optical"]; p.pwm = j["pwm"];
   p.start = j["start"]; p.end = j["end"];
@@ -89,6 +86,5 @@ inline Output evaluate(const Program &p, time_t utc) {
   }
   if (p.relays[0].mode == "mirror") out.relays[0] = out.relays[1];
   if (p.relays[1].mode == "mirror") out.relays[1] = out.relays[0];
-  if (p.gateRelay >= 0 && !out.relays[p.gateRelay]) out.pwm = 0;
   return out;
 }
